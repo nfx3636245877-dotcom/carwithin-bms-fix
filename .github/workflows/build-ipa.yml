@@ -1,0 +1,65 @@
+name: Build iOS IPA (for iloader / SideStore / Sideloadly)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Verify 6.2 baseline and BMS smoke tests
+        run: |
+          python3 Tools/verify_legacy62.py
+          bash Tools/test_bms_display.sh
+          bash Tools/test_zeeho_bms.sh
+
+      - name: Stage bundled MFi identity from v1.0.7 release IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p App/BundledIdentity
+          RELEASE_JSON="$(curl -fsSL https://api.github.com/repos/xmz28/CarWithin/releases/tags/v1.0.7)"
+          IPA_URL="$(python3 -c 'import json,sys; r=json.loads(sys.stdin.read()); print(next(a["browser_download_url"] for a in r["assets"] if a["name"].lower().endswith(".ipa")))' <<< "$RELEASE_JSON")"
+          curl -fL "$IPA_URL" -o /tmp/official.ipa
+          python3 - <<'PY'
+          import pathlib, zipfile
+          dest = pathlib.Path("App/BundledIdentity")
+          with zipfile.ZipFile("/tmp/official.ipa") as zf:
+              for member in zf.namelist():
+                  name = pathlib.Path(member).name
+                  if name in {"certificate.p7b", "leaf.cer", "private.x963"} and ".app/" in member:
+                      (dest / name).write_bytes(zf.read(member))
+                      print("Extracted:", name)
+          PY
+          rm -f /tmp/official.ipa
+          python3 Tools/generate_project.py
+
+      - name: Build unsigned Release IPA
+        run: |
+          set -euo pipefail
+          xcodebuild -project TDSCarKit.xcodeproj \
+            -scheme TDSCarKit \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/derived \
+            PRODUCT_BUNDLE_IDENTIFIER=com.hanlinzhou.SameDeviceCarPlayPoC \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+          mkdir -p build/ipa/Payload
+          cp -R build/derived/Build/Products/Release-iphoneos/TDSCarKit.app build/ipa/Payload/
+          (cd build/ipa && zip -qry "$GITHUB_WORKSPACE/CarWithin-1.0.7-bms-fix.ipa" Payload)
+          ls -lh "$GITHUB_WORKSPACE/CarWithin-1.0.7-bms-fix.ipa"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CarWithin-1.0.7-bms-fix-ipa
+          path: CarWithin-1.0.7-bms-fix.ipa
+          if-no-files-found: error

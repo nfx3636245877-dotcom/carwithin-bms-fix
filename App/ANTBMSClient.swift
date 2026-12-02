@@ -394,7 +394,8 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         }
         if let channelAt {
             let firstTimeout=selectedFamily == .yanyang ? 30.0:selectedFamily == .jbd ? 25.0:12.0
-            if now-(lastValidAt ?? channelAt)>(lastValidAt == nil ? firstTimeout:12){
+            let steadyTimeout=selectedFamily == .ant ? 20.0:12.0
+            if now-(lastValidAt ?? channelAt)>(lastValidAt == nil ? firstTimeout:steadyTimeout){
                 if let error=parser.error{onLog?(error)}
                 nextChannel();return
             }

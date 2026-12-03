@@ -1,11 +1,12 @@
-# CarWithin (1.0.7-bms-fix)
+# CarWithin (2.0.1-bms-fix)
 
 > **BMS Background Stability & ANT BLE Connection Fix Build — based on [@xmz28](https://github.com/xmz28) / [xmz28/CarWithin](https://github.com/xmz28/CarWithin) 1.0.7**
 >
 > - Upstream repository: https://github.com/xmz28/CarWithin (Original author: [@xmz28](https://github.com/xmz28))
-> - Version suffix: 1.0.7-bms-fix (targeted fixes for BMS background CarPlay disconnects & ANT BMS BLE stability; no MFi credentials or signing files included)
+> - Version tag: 2.0.1-bms-fix (targeted fixes for BMS background CarPlay disconnects & ANT BMS BLE stability; no MFi credentials or signing files included)
+> - Upstream Pull Request: https://github.com/xmz28/CarWithin/pull/168
 >
-> ### What’s fixed in 1.0.7-bms-fix
+> ### What’s fixed in 2.0.1-bms-fix
 > 1. **Fix CarPlay disconnecting/crashing after 1–3 min in background/lock-screen with BMS overlay enabled**
 >    - App/InstrumentVideoCanvas.swift: Reuse pixel buffers via CVPixelBufferPool, add fast 1:1 32BGRA direct memcpy + cached pre-scaled CGImage sub-rect compositing to avoid full-frame software CIContext CPU saturation in background, cache CGColorSpace, lazily create CIContext, wrap ittedImage/jpeg in utoreleasepool, and add eset().
 >    - App/Zeeho62Legacy.swift, App/ZeehoOutput.swift, App/NinebotOutput.swift, Legacy62Original/bms-overlay-adapter.json: Wrap video send loops, decode, and encode in utoreleasepool, call canvas.reset() on close, and keep Legacy62 SHA-256 verification passing.

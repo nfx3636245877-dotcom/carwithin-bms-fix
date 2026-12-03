@@ -1,12 +1,12 @@
-# CarWithin (1.0.7-bms-fix)
+# CarWithin (2.0.1-bms-fix)
 
 > **基于原项目 [@xmz28](https://github.com/xmz28) / [xmz28/CarWithin](https://github.com/xmz28/CarWithin) 1.0.7 的 BMS 后台稳定性与蓝牙连接修复版**
 >
 > - 原项目地址：https://github.com/xmz28/CarWithin （原作者：[@xmz28](https://github.com/xmz28)）
-> - 本分支版本后缀：1.0.7-bms-fix（仅包含针对 BMS 后台断连与 ANT BMS 蓝牙稳定性的定向修复，不含任何签名/证书文件）
-> - 相关修复已向原仓库提交 Pull Request，欢迎直接关注原项目更新。
+> - 本分支版本定义：2.0.1-bms-fix（仅包含针对 BMS 后台断连与 ANT BMS 蓝牙稳定性的定向修复，不含任何签名/证书文件）
+> - 相关修复已向原仓库提交 Pull Request：https://github.com/xmz28/CarWithin/pull/168 ，欢迎直接关注原项目更新。
 >
-> ### 1.0.7-bms-fix 修复内容
+> ### 2.0.1-bms-fix 修复内容
 > 1. **修复开启 BMS 卡片后锁屏/后台 1~3 分钟 CarPlay 闪退断连（OOM / CPU Watchdog）**
 >    - App/InstrumentVideoCanvas.swift：新增 CVPixelBufferPool 复用帧缓冲（替代每帧 CVPixelBufferCreate），为 32BGRA 1:1 画面增加直接内存拷贝 + 预缩放 CGImage 局部合成路径，避免后台每帧全画面软渲染 CIContext 触发 iOS CPU Watchdog（~155 秒 EXC_RESOURCE）；缓存 CGColorSpace，按需创建 CIContext 并在 ittedImage/jpeg 中补充 utoreleasepool 与 eset() 清理。
 >    - App/Zeeho62Legacy.swift、App/ZeehoOutput.swift、App/NinebotOutput.swift、Legacy62Original/bms-overlay-adapter.json：在视频发送循环、decode、encode 中包裹 utoreleasepool，关闭时调用 canvas.reset()；同步更新 Legacy62 适配器并保持原文件 SHA-256 校验通过。

@@ -1,5 +1,21 @@
-# CarWithin
+# CarWithin (1.0.7-bms-fix)
 
+> **基于原项目 [@xmz28](https://github.com/xmz28) / [xmz28/CarWithin](https://github.com/xmz28/CarWithin) 1.0.7 的 BMS 后台稳定性与蓝牙连接修复版**
+>
+> - 原项目地址：https://github.com/xmz28/CarWithin （原作者：[@xmz28](https://github.com/xmz28)）
+> - 本分支版本后缀：1.0.7-bms-fix（仅包含针对 BMS 后台断连与 ANT BMS 蓝牙稳定性的定向修复，不含任何签名/证书文件）
+> - 相关修复已向原仓库提交 Pull Request，欢迎直接关注原项目更新。
+>
+> ### 1.0.7-bms-fix 修复内容
+> 1. **修复开启 BMS 卡片后锁屏/后台 1~3 分钟 CarPlay 闪退断连（OOM / CPU Watchdog）**
+>    - App/InstrumentVideoCanvas.swift：新增 CVPixelBufferPool 复用帧缓冲（替代每帧 CVPixelBufferCreate），为 32BGRA 1:1 画面增加直接内存拷贝 + 预缩放 CGImage 局部合成路径，避免后台每帧全画面软渲染 CIContext 触发 iOS CPU Watchdog（~155 秒 EXC_RESOURCE）；缓存 CGColorSpace，按需创建 CIContext 并在 ittedImage/jpeg 中补充 utoreleasepool 与 eset() 清理。
+>    - App/Zeeho62Legacy.swift、App/ZeehoOutput.swift、App/NinebotOutput.swift、Legacy62Original/bms-overlay-adapter.json：在视频发送循环、decode、encode 中包裹 utoreleasepool，关闭时调用 canvas.reset()；同步更新 Legacy62 适配器并保持原文件 SHA-256 校验通过。
+>    - App/ANTBMSController.swift：后台或设置页未打开时跳过离屏 UIKit 设置页刷新，保留后台骑行记录与仪表 BMS 画面更新；回到前台或打开设置页时立即强制刷新。
+> 2. **优化 ANT BMS 蓝牙连接与重连稳定性**
+>    - App/ANTBMSClient.swift：修复取消 .connecting 连接时 iOS 不回调 didDisconnectPeripheral 导致 disconnecting 集合永久死锁的问题（改为带 3 秒超时保护的字典，且仅记录 .connected 状态的断开）；对 ANT BMS 优先使用 .withoutResponse 写入并容忍连续 3 次瞬时写入错误/4 秒写阻塞；稳态断连超时由 12s 放宽至 20s，重连退避上限由 30s 降至 8s；优先尝试 etrieveConnectedPeripherals(withServices:) 并在 App 回到前台时立即触发重连。
+>    - Sources/TDSCarKitCore/BMSReadOnlyProtocol.swift：将 .ant 单次请求重试超时从 3s 缩短为 1.5s，超时时重置 ANTBMSProtocol() 解析状态以清除半包脏数据。
+
+---
 [English](README.en.md) · **简体中文**
 
 [![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#下载与安装) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#快速开始) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/latest)

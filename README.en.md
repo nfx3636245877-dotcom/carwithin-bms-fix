@@ -1,5 +1,20 @@
-# CarWithin
+# CarWithin (1.0.7-bms-fix)
 
+> **BMS Background Stability & ANT BLE Connection Fix Build — based on [@xmz28](https://github.com/xmz28) / [xmz28/CarWithin](https://github.com/xmz28/CarWithin) 1.0.7**
+>
+> - Upstream repository: https://github.com/xmz28/CarWithin (Original author: [@xmz28](https://github.com/xmz28))
+> - Version suffix: 1.0.7-bms-fix (targeted fixes for BMS background CarPlay disconnects & ANT BMS BLE stability; no MFi credentials or signing files included)
+>
+> ### What’s fixed in 1.0.7-bms-fix
+> 1. **Fix CarPlay disconnecting/crashing after 1–3 min in background/lock-screen with BMS overlay enabled**
+>    - App/InstrumentVideoCanvas.swift: Reuse pixel buffers via CVPixelBufferPool, add fast 1:1 32BGRA direct memcpy + cached pre-scaled CGImage sub-rect compositing to avoid full-frame software CIContext CPU saturation in background, cache CGColorSpace, lazily create CIContext, wrap ittedImage/jpeg in utoreleasepool, and add eset().
+>    - App/Zeeho62Legacy.swift, App/ZeehoOutput.swift, App/NinebotOutput.swift, Legacy62Original/bms-overlay-adapter.json: Wrap video send loops, decode, and encode in utoreleasepool, call canvas.reset() on close, and keep Legacy62 SHA-256 verification passing.
+>    - App/ANTBMSController.swift: Skip offscreen settings UIKit updates while in background or when settings page is not visible, preserving live BMS video overlay and ride recording; refresh on foreground/settings open.
+> 2. **Improve ANT BMS BLE connection & reconnect stability**
+>    - App/ANTBMSClient.swift: Fix permanent disconnecting deadlock when cancelling a .connecting peripheral (track timestamps with 3s safety expiry and only mark .connected disconnects), prefer .withoutResponse writes for .ant with tolerance for 3 transient write errors / 4s write stall, relax steady-state ANT timeout from 12s to 20s, cap reconnect backoff at 8s, check etrieveConnectedPeripherals(withServices:) first, and reconnect immediately on foreground return.
+>    - Sources/TDSCarKitCore/BMSReadOnlyProtocol.swift: Reduce .ant per-request retry timeout from 3s to 1.5s and reset ANTBMSProtocol() parser state on timeout.
+
+---
 **English** · [简体中文](README.md)
 
 [![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#download-and-install) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#quick-start) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/latest)

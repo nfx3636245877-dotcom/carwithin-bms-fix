@@ -24,7 +24,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p App/BundledIdentity
-          RELEASE_JSON="$(curl -fsSL https://api.github.com/repos/xmz28/CarWithin/releases/tags/v1.0.7)"
+          RELEASE_JSON="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/xmz28/CarWithin/releases/tags/v1.0.7)"
           IPA_URL="$(python3 -c 'import json,sys; r=json.loads(sys.stdin.read()); print(next(a["browser_download_url"] for a in r["assets"] if a["name"].lower().endswith(".ipa")))' <<< "$RELEASE_JSON")"
           curl -fL "$IPA_URL" -o /tmp/official.ipa
           python3 - <<'PY'

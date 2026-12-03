@@ -333,7 +333,6 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     func centralManager(_ central:CBCentralManager,didConnect item:CBPeripheral) {
         guard enabled,item === peripheral else{return}
         connectedAt=ProcessInfo.processInfo.systemUptime
-        retryDelay=1.5
         consecutiveWriteErrors=0
         update("已连接蓝牙，正在发现 \(selectedFamily.shortName) 通道…", phase: .discovering)
         item.discoverServices(Array(Set(selectedFamily.channels.map(\.service))).map(CBUUID.init(string:)))
@@ -343,7 +342,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private func disconnected(_ item:CBPeripheral,_ reason:String) {
         if disconnecting.removeValue(forKey: item.identifier) != nil {if enabled,peripheral==nil{scheduleReconnect()};return}
         guard item === peripheral else{return}
-        clearConnection();guard enabled else{return};update(reason+"，等待重连", phase: .reconnecting);scheduleReconnect()
+        clearConnection(keepSample: true);guard enabled else{return};update(reason+"，等待重连", phase: .reconnecting);scheduleReconnect()
     }
     func peripheral(_ item:CBPeripheral,didDiscoverServices error:Error?) {
         guard enabled,item === peripheral else{return}
@@ -378,7 +377,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         linkIndex+=1
         guard links.indices.contains(linkIndex) else{failConnection("所有候选通道均未收到有效 \(selectedFamily.shortName) 数据，请核对板型、登录信息或结束其他 App 连接", phase: .needsFamily);return}
         writer=links[linkIndex].writer;reader=links[linkIndex].reader
-        sendQueue=[];writePending=false;sample=nil;lastValidAt=nil
+        sendQueue=[];writePending=false;lastValidAt=nil
         parser=BMSReadOnlyProtocol(family:selectedFamily,password:access?.password,mac:access?.mac)
         channelAt=ProcessInfo.processInfo.systemUptime
         update("正在订阅 \(selectedFamily.shortName) 候选通道 \(linkIndex+1)/\(links.count)…", phase: .subscribing)
@@ -436,7 +435,12 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             let steadyTimeout=selectedFamily == .ant ? 20.0:12.0
             if now-(lastValidAt ?? channelAt)>(lastValidAt == nil ? firstTimeout:steadyTimeout){
                 if let error=parser.error{onLog?(error)}
-                nextChannel();return
+                if selectedFamily == .ant, lastValidAt != nil {
+                    failConnection("蚂蚁 BMS 实时数据中断，正在重连已选设备")
+                } else {
+                    nextChannel()
+                }
+                return
             }
         } else if let connectedAt,now-connectedAt>15{failConnection("BMS 服务发现或连接超时");return}
         poll();onChange?()
@@ -467,10 +471,10 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             if writePending{return}
         }
     }
-    private func failConnection(_ message:String, phase: BMSConnectionPhase = .reconnecting){clearConnection();update(message, phase: phase);scheduleReconnect()}
-    private func clearConnection() {
+    private func failConnection(_ message:String, phase: BMSConnectionPhase = .reconnecting){clearConnection(keepSample: phase == .reconnecting);update(message, phase: phase);scheduleReconnect()}
+    private func clearConnection(keepSample: Bool = false) {
         let previous=peripheral
-        peripheral=nil;writer=nil;reader=nil;sample=nil;connectedAt=nil;channelAt=nil;lastValidAt=nil
+        peripheral=nil;writer=nil;reader=nil;if !keepSample { sample=nil };connectedAt=nil;channelAt=nil;lastValidAt=nil
         links=[];linkIndex = -1;remainingServices=0;writePending=false;sendQueue=[];access=nil;consecutiveWriteErrors=0
         parser=BMSReadOnlyProtocol(family:.ant)
         previous?.delegate=nil

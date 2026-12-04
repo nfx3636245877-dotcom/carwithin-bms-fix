@@ -1,0 +1,75 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'android/**'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          fi
+
+      - name: Run Android unit tests
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Build Android APK
+        working-directory: android
+        run: |
+          ./gradlew assembleDebug --stacktrace
+          VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          APK_NAME="CarWithin-Android-${VERSION}-bms-fix.apk"
+          mkdir -p ../dist-android
+          cp app/build/outputs/apk/debug/app-debug.apk "../dist-android/${APK_NAME}"
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "APK_NAME=${APK_NAME}" >> "$GITHUB_ENV"
+          ls -lh "../dist-android/${APK_NAME}"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CarWithin-Android-APK
+          path: dist-android/*.apk
+
+      - name: Publish Android GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="android-v${VERSION}-bms-fix"
+          TITLE="CarWithin Android ${TAG}"
+          APK_PATH="dist-android/${APK_NAME}"
+          NOTES="基于原项目 @xmz28 / xmz28/CarWithin Android 版构建（${TAG}）：
+          - 新增极核 AE4i Pro+ 6.2 寸（CFDL29 / 1024×484）投屏适配与 MotoPlay 扩展通知确认（0x103b0 / 0x10350）
+          - 新增蚂蚁 ANT BMS（FFE0/FFE1）蓝牙实时读取、断线防闪烁重连与仪表画面 BMS 卡片叠加
+          - 本次构建为可直接安装的 Debug APK，不含任何 iOS 签名/MFi 证书"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${APK_PATH}" --clobber
+          else
+            gh release create "${TAG}" "${APK_PATH}" --title "${TITLE}" --notes "${NOTES}"
+          fi

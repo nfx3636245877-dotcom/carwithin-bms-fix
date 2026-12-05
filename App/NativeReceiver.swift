@@ -885,12 +885,29 @@ final class NativeReceiver {
                     }
                 }
                 if type == "modesChanged", let params = command["params"] as? [String: Any] {
+                    var accessoryOwnsScreen = false
                     for resource in params["resources"] as? [[String: Any]] ?? [] {
                         let fields = ["resourceID", "entity", "permanentEntity"].compactMap { key -> String? in
                             guard let value = resource[key] as? NSNumber else { return nil }
                             return "\(key)=\(value)"
                         }
+                        if (resource["resourceID"] as? NSNumber)?.intValue == 1,
+                           (resource["entity"] as? NSNumber)?.intValue == 2 {
+                            accessoryOwnsScreen = true
+                        }
                         log(CWL("CarPlay 资源：{1}", [String(describing: fields.joined(separator: ", "))]))
+                    }
+                    if accessoryOwnsScreen, let media = state.media, !media.videoSourceActive {
+                        for delay in [0.8, 2.5] {
+                            queue.asyncAfter(deadline: .now() + delay) { [weak self, weak media] in
+                                guard let self, let media, media.hasEventChannel, !media.videoSourceActive else { return }
+                                let released = media.releaseScreenToPhone()
+                                let requested = media.requestCarPlayUI()
+                                if released || requested {
+                                    self.log("检测到 iOS 尚未接管屏幕（entity=2），已发送释放屏幕与 requestUI 请求")
+                                }
+                            }
+                        }
                     }
                 }
 

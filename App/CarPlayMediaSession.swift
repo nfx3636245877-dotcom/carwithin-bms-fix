@@ -287,6 +287,18 @@ final class CarPlayMediaSession {
     /// Asks the iPhone to encode an IDR/IRAP picture now. CarPlay only sends one keyframe at stream
     /// start, so every decoder recovery and every late browser viewer depends on this command.
     func requestKeyFrame() -> Bool { sendCommand(["type": "forceKeyFrame"], label: CWL("关键帧请求")) }
+    /// Explicitly releases MainScreen (resourceID 1) from accessory (entity=2) to iPhone (entity=1)
+    /// for iOS 16 devices that wait for Untake + requestUI before opening video stream 110.
+    func releaseScreenToPhone() -> Bool {
+        let screen: [String: Any] = [
+            "resourceID": 1, "transferType": 2, "transferPriority": 100,
+            "takeConstraint": 100, "borrowConstraint": 100, "unborrowConstraint": 100,
+        ]
+        return sendCommand(["type": "changeModes", "params": ["resources": [screen]]], label: CWL("释放屏幕模式"))
+    }
+    func requestCarPlayUI() -> Bool {
+        sendCommand(["type": "requestUI"], label: CWL("请求 CarPlay 画面"))
+    }
     /// Car-initiated command on the encrypted event channel (same framing as HID reports).
     private func sendCommand(_ command: [String: Any], label: String) -> Bool {
         guard let event, let eventCipher else { return false }

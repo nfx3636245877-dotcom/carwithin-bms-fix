@@ -695,6 +695,8 @@ final class NativeReceiver {
             if state.media == nil {
                 let media = CarPlayMediaSession(queue: queue, secret: secret, peerAddress: state.peerAddress,
                                                 audioEnabled: configuration.audioEnabled, hevc: configuration.videoCodec == .h265,
+                                                ios16CompatInfo: configuration.ios16CompatInfo,
+                                                ios16EchoFeatures: configuration.ios16EchoFeatures,
                                                 verifiedStreams: usesKoveVideoLifecycle ? state.verifiedStreams : nil)
                 media.onLog = { [weak self] in self?.log($0) }
                 if configuration.motorcycleProfile?.transport == .kove450RRH264 {
@@ -859,6 +861,9 @@ final class NativeReceiver {
             guard state.cipher == nil, let verify = state.verify else { throw ProtocolError.malformed(CWL("pair-verify 不可用")) }
             return RTSPResponse(body: try verify.handle(request.body), contentType: "application/pairing+tlv8")
         case ("GET", "/info"), ("POST", "/info"):
+            if configuration.ios16CompatInfo || configuration.ios16UntakeScreen || configuration.ios16EchoFeatures {
+                log("iOS 16 实验开关：精简/info=\(configuration.ios16CompatInfo)，初始不占屏=\(configuration.ios16UntakeScreen)，回显功能=\(configuration.ios16EchoFeatures)")
+            }
             let info = CarPlayInfo.build(configuration)
             return RTSPResponse(body: try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0),
                                 contentType: "application/x-apple-binary-plist")
@@ -885,29 +890,12 @@ final class NativeReceiver {
                     }
                 }
                 if type == "modesChanged", let params = command["params"] as? [String: Any] {
-                    var accessoryOwnsScreen = false
                     for resource in params["resources"] as? [[String: Any]] ?? [] {
                         let fields = ["resourceID", "entity", "permanentEntity"].compactMap { key -> String? in
                             guard let value = resource[key] as? NSNumber else { return nil }
                             return "\(key)=\(value)"
                         }
-                        if (resource["resourceID"] as? NSNumber)?.intValue == 1,
-                           (resource["entity"] as? NSNumber)?.intValue == 2 {
-                            accessoryOwnsScreen = true
-                        }
                         log(CWL("CarPlay 资源：{1}", [String(describing: fields.joined(separator: ", "))]))
-                    }
-                    if accessoryOwnsScreen, let media = state.media, !media.videoSourceActive {
-                        for delay in [0.8, 2.5] {
-                            queue.asyncAfter(deadline: .now() + delay) { [weak self, weak media] in
-                                guard let self, let media, media.hasEventChannel, !media.videoSourceActive else { return }
-                                let released = media.releaseScreenToPhone()
-                                let requested = media.requestCarPlayUI()
-                                if released || requested {
-                                    self.log("检测到 iOS 尚未接管屏幕（entity=2），已发送释放屏幕与 requestUI 请求")
-                                }
-                            }
-                        }
                     }
                 }
 

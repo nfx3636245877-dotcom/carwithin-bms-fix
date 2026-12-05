@@ -35,6 +35,8 @@ final class CarPlayMediaSession {
     private var hadAudio = false
     private let audioEnabled: Bool
     private let hevc: Bool
+    private let ios16CompatInfo: Bool
+    private let ios16EchoFeatures: Bool
     private var eventCipher: ControlCipher?
     private var eventParser = RTSPParser(allowResponses: true)
     private var screen: ScreenStream?
@@ -51,9 +53,11 @@ final class CarPlayMediaSession {
     /// Consumers opt in; existing output transports keep their current stop policies.
     var onVideoSourceState: ((UUID, Bool) -> Void)?
     init(queue: DispatchQueue, secret: SymmetricKey, peerAddress: String, audioEnabled: Bool, hevc: Bool,
+         ios16CompatInfo: Bool = false, ios16EchoFeatures: Bool = false,
          verifiedStreams: VerifiedMediaStreams? = nil) {
         self.queue = queue; self.secret = secret; self.peerAddress = peerAddress
         self.audioEnabled = audioEnabled; self.hevc = hevc
+        self.ios16CompatInfo = ios16CompatInfo; self.ios16EchoFeatures = ios16EchoFeatures
         self.verifiedStreams = verifiedStreams
     }
     func setup(_ data: Data) throws -> Data {
@@ -110,10 +114,23 @@ final class CarPlayMediaSession {
                 guard self.verifiedStreams == nil || self.eventListener === listener else { connection.stop(); return }
                 self.acceptEvent(connection)
             }
-            if let proposed = values["features"] as? [String] {
+            let proposed = values["features"] as? [String] ?? []
+            if !proposed.isEmpty {
                 onLog?(CWL("iPhone 提议的会话功能：{1}", [String(describing: proposed.joined(separator: ", "))]))
             }
-            let features = hevc ? ["hevc", "viewAreas"] : ["viewAreas"]
+            let features: [String]
+            if ios16EchoFeatures {
+                let allowed: Set<String> = hevc
+                    ? ["hevc", "viewAreas", "cornerMasks", "focusTransfer", "uiContext", "mainBuffered", "h.264Level5.1"]
+                    : ["viewAreas", "cornerMasks", "focusTransfer", "uiContext", "mainBuffered", "h.264Level5.1"]
+                features = proposed.filter { allowed.contains($0) }
+                onLog?("iOS 16 实验：SETUP enabledFeatures=\(features.joined(separator: ", "))")
+            } else if ios16CompatInfo {
+                features = hevc ? ["hevc"] : []
+                onLog?("iOS 16 实验：精简 /info 模式，SETUP enabledFeatures=\(features.joined(separator: ", "))")
+            } else {
+                features = hevc ? ["hevc", "viewAreas"] : ["viewAreas"]
+            }
             response = ["eventPort": listener.port, "timingPort": timing!.port, "enabledFeatures": features]
             onLog?(CWL("事件/时钟同步监听器已就绪：{1}/{2}", [String(describing: listener.port), String(describing: timing!.port)]))
         }
@@ -287,18 +304,6 @@ final class CarPlayMediaSession {
     /// Asks the iPhone to encode an IDR/IRAP picture now. CarPlay only sends one keyframe at stream
     /// start, so every decoder recovery and every late browser viewer depends on this command.
     func requestKeyFrame() -> Bool { sendCommand(["type": "forceKeyFrame"], label: CWL("关键帧请求")) }
-    /// Explicitly releases MainScreen (resourceID 1) from accessory (entity=2) to iPhone (entity=1)
-    /// for iOS 16 devices that wait for Untake + requestUI before opening video stream 110.
-    func releaseScreenToPhone() -> Bool {
-        let screen: [String: Any] = [
-            "resourceID": 1, "transferType": 2, "transferPriority": 100,
-            "takeConstraint": 100, "borrowConstraint": 100, "unborrowConstraint": 100,
-        ]
-        return sendCommand(["type": "changeModes", "params": ["resources": [screen]]], label: CWL("释放屏幕模式"))
-    }
-    func requestCarPlayUI() -> Bool {
-        sendCommand(["type": "requestUI"], label: CWL("请求 CarPlay 画面"))
-    }
     /// Car-initiated command on the encrypted event channel (same framing as HID reports).
     private func sendCommand(_ command: [String: Any], label: String) -> Bool {
         guard let event, let eventCipher else { return false }

@@ -350,6 +350,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private lazy var pictureInPicture = CarPlayPictureInPicture(surface: videoSurface)
     private let keepAlive = BackgroundKeepAlive()
     private let keepAliveSwitch = UISwitch()
+    private let ios16CompatInfoSwitch = UISwitch()
+    private let ios16UntakeScreenSwitch = UISwitch()
+    private let ios16EchoFeaturesSwitch = UISwitch()
     private let headUnitOutput = ChoiceMenu(items: HeadUnitOutput.menuOrder.map(\.title), wrapsTitle: true)
     private enum HeadUnitOutput: Int {
         // Persisted in headUnitOutputV2. Append new modes after existing values.
@@ -1462,6 +1465,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         if !keepAliveSwitch.isOn { keepAlive.stop() }
         else if running, UIApplication.shared.applicationState == .active { keepAlive.start() }
     }
+    @objc private func ios16CompatChanged() {
+        let d = UserDefaults.standard
+        d.set(ios16CompatInfoSwitch.isOn, forKey: "ios16CompatInfo")
+        d.set(ios16UntakeScreenSwitch.isOn, forKey: "ios16UntakeScreen")
+        d.set(ios16EchoFeaturesSwitch.isOn, forKey: "ios16EchoFeatures")
+    }
     @objc private func appearanceChanged() {
         UserDefaults.standard.set(appearanceControl.selectedSegmentIndex, forKey: "carPlayAppearance")
         applyAppearance()
@@ -1681,6 +1690,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         config.viewArea = DisplayViewArea.load(output: outputMode.rawValue)
         config.browserPerformance = selectedPerformance
         config.showTouches = showTouchesSwitch.isOn
+        config.ios16CompatInfo = ios16CompatInfoSwitch.isOn
+        config.ios16UntakeScreen = ios16UntakeScreenSwitch.isOn
+        config.ios16EchoFeatures = ios16EchoFeaturesSwitch.isOn
         if carButtonSwitch.isOn {
             config.oemIconPNG = customVehicleIcon ?? Self.carButtonIcon
             config.oemIconLabel = String((nameField.text ?? "").prefix(12)).isEmpty ? "CarWithin" : String((nameField.text ?? "").prefix(12))
@@ -2899,6 +2911,12 @@ extension ReceiverViewController {
         pictureInPictureTiming.addTarget(self, action: #selector(pictureInPictureTimingChanged), for: .valueChanged)
         keepAliveSwitch.isOn = defaults.object(forKey: "backgroundKeepAlive") as? Bool ?? true
         keepAliveSwitch.addTarget(self, action: #selector(keepAliveChanged), for: .valueChanged)
+        ios16CompatInfoSwitch.isOn = defaults.bool(forKey: "ios16CompatInfo")
+        ios16CompatInfoSwitch.addTarget(self, action: #selector(ios16CompatChanged), for: .valueChanged)
+        ios16UntakeScreenSwitch.isOn = defaults.bool(forKey: "ios16UntakeScreen")
+        ios16UntakeScreenSwitch.addTarget(self, action: #selector(ios16CompatChanged), for: .valueChanged)
+        ios16EchoFeaturesSwitch.isOn = defaults.bool(forKey: "ios16EchoFeatures")
+        ios16EchoFeaturesSwitch.addTarget(self, action: #selector(ios16CompatChanged), for: .valueChanged)
         let savedOutput = defaults.object(forKey: "headUnitOutputV2") as? Int
         let previousOutput = defaults.object(forKey: "headUnitOutput") as? Int
         let legacyOutput: HeadUnitOutput = defaults.bool(forKey: "carLifeEnabled") ? .carLife : .browser
@@ -4121,12 +4139,12 @@ extension ReceiverViewController {
             case .qjSaisai450: name = outputMode.title
             case .zeehoAE4i: name = CWL("极核 AE4i Pro+ 6.2 寸（2048×968）")
             case .zeehoAE6: name = CWL("极核 AE6 Pro 6.2 寸（2048×968）")
-            case .zeehoAE5i: name = "极核 AE5i Pro 6.2 寸（1024×600）"
+            case .zeehoAE5i: name = "极核 AE5i Pro 6.2 寸（1024×480）"
             default: name = "极核 AE4 MAX2+ 6.2 寸"
             }
             var rows: [SettingsRow] = []
             if outputMode == .zeehoAE5i {
-                rows.append(.info(CWL("画面规格"), "1024×600 · H.264"))
+                rows.append(.info(CWL("画面规格"), "1024×480 / 600 · H.264"))
             } else if outputMode == .qjSaisai450 {
                 rows.append(.info(CWL("仪表画面"), "800×400 · H.264"))
             } else {
@@ -4573,7 +4591,11 @@ extension ReceiverViewController {
     }
 
     private func experimentSections() -> [SettingsSection] {
-        var sections = [instrumentAutoStartSection(control: instrumentAutoStartSwitch), SettingsSection(CWL("实验性功能"), footer: CWL("检查这台 iPhone 是否允许 App 发布本机 iAP2 配件端点（本机 CarPlay 的前提）。CarPlay 运行中不能测试。"), [
+        var sections = [instrumentAutoStartSection(control: instrumentAutoStartSwitch), SettingsSection("iOS 16 无画面兼容实验", footer: "仅用于排查 iOS 16 停在「正在连接 CarPlay…」无画面的情况，iOS 17+ 请保持全部关闭。每次切换开关后需重新停止并启动 CarPlay。", [
+            .control("精简 /info 协议字段", icon: ("slider.horizontal.3", .systemOrange), ios16CompatInfoSwitch),
+            .control("初始不占屏（Untake）", icon: ("rectangle.on.rectangle.slash", .systemOrange), ios16UntakeScreenSwitch),
+            .control("回显提议的会话功能", icon: ("checklist", .systemOrange), ios16EchoFeaturesSwitch)
+        ]), SettingsSection(CWL("实验性功能"), footer: CWL("检查这台 iPhone 是否允许 App 发布本机 iAP2 配件端点（本机 CarPlay 的前提）。CarPlay 运行中不能测试。"), [
             .action(CWL("测试本机传输能力"), icon: ("checkmark.shield.fill", .systemPink), detail: { [unowned self] in self.statusLabel.text }) { [unowned self] in
                 self.testSameDeviceTransport()
             }

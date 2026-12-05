@@ -64,6 +64,10 @@ struct ReceiverConfiguration {
     var viewArea = DisplayViewArea.full
     var browserPerformance: BrowserPerformance = .auto
     var showTouches = false
+    /// iOS 16 experimental compatibility toggles (all off by default).
+    var ios16CompatInfo = false
+    var ios16UntakeScreen = false
+    var ios16EchoFeatures = false
     /// Square PNG (≤ 192 px) for the car button on the CarPlay home screen; nil hides it.
     var oemIconPNG: Data?
     var oemIconLabel = "CarWithin"

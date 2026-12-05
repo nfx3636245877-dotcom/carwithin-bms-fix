@@ -32,17 +32,30 @@ enum CarPlayInfo {
         var view = area; var safe = area; safe["drawUIOutsideSafeArea"] = true; view["safeArea"] = safe
         let widthPhysical = config.widthPhysicalMM
         let heightPhysical = max(1, Int((Double(widthPhysical) * Double(config.height) / Double(config.width)).rounded()))
-        let display: [String: Any] = ["uuid": displayID, "type": 110, "maxFPS": sanitizedFPS(config.maxFPS),
+        var display: [String: Any] = ["uuid": displayID, "type": 110, "maxFPS": sanitizedFPS(config.maxFPS),
             "widthPixels": config.width, "heightPixels": config.height,
             "widthPhysical": widthPhysical, "heightPhysical": heightPhysical,
-            "features": displayFeatureHighFidelityTouch | displayFeatureKnobs, "primaryInputDevice": 1,
+            "features": displayFeatureHighFidelityTouch | displayFeatureKnobs, "primaryInputDevice": 1]
+        if !config.ios16CompatInfo {
             // 0 = automatic; the live day/night state follows with setNightMode.
-            "uiAppearanceMode": 0, "uiAppearanceSetting": 0, "mapAppearanceMode": 0, "mapAppearanceSetting": 0,
-            "viewAreas": [view], "initialViewArea": 0]
-        let resource: [String: Any] = ["resourceID": 1, "transferType": 1, "transferPriority": 100,
+            display["uiAppearanceMode"] = 0
+            display["uiAppearanceSetting"] = 0
+            display["mapAppearanceMode"] = 0
+            display["mapAppearanceSetting"] = 0
+            display["viewAreas"] = [view]
+            display["initialViewArea"] = 0
+        }
+        let screenTransferType = config.ios16UntakeScreen ? 2 : 1
+        let resource: [String: Any] = ["resourceID": 1, "transferType": screenTransferType, "transferPriority": 100,
             "takeConstraint": 100, "borrowConstraint": 100, "unborrowConstraint": 100]
-        var resources = [resource]
-        if config.audioEnabled { var audio = resource; audio["resourceID"] = 2; resources.append(audio) }
+        var resources = config.ios16UntakeScreen ? [] : [resource]
+        if config.ios16UntakeScreen { resources.append(resource) }
+        if config.audioEnabled {
+            var audio = resource
+            audio["resourceID"] = 2
+            audio["transferType"] = 1
+            resources.append(audio)
+        }
         let modes: [String: Any] = ["resources": resources, "appStates": [
             ["appStateID": 2, "state": false], ["appStateID": 1, "speechMode": -1], ["appStateID": 3, "state": false]]]
         let hidDevices = [
@@ -51,12 +64,15 @@ enum CarPlayInfo {
             hidDevice(HID.media, name: CWL("CarWithin 多媒体键"), descriptor: mediaDescriptor),
             hidDevice(HID.telephony, name: CWL("CarWithin 电话键"), descriptor: telephonyDescriptor)
         ]
-        var info: [String: Any] = ["sourceVersion": "509.11", "features": NSNumber(value: features(audio: config.audioEnabled)), "statusFlags": 4,
+        var info: [String: Any] = ["sourceVersion": config.ios16CompatInfo ? "366.0" : "509.11",
+            "features": NSNumber(value: features(audio: config.audioEnabled)), "statusFlags": 4,
             "model": "CarWithin1,1", "manufacturer": "CarWithin", "deviceID": config.deviceID,
             "bluetoothIDs": [config.deviceID], "name": config.name, "rightHandDrive": config.rightHandDrive,
             "keepAliveLowPower": false, "keepAliveSendStatsAsBody": false, "modes": modes,
-            "extendedFeatures": ["vocoderInfo", "enhancedRequestCarUI"],
             "displays": [display], "hidDevices": hidDevices]
+        if !config.ios16CompatInfo {
+            info["extendedFeatures"] = ["vocoderInfo", "enhancedRequestCarUI"]
+        }
         if config.videoCodec == .h265 { info["hevcInfo"] = [String: Any]() }
         if let icon = config.oemIconPNG, let size = vehicleButtonSize(in: config) {
             // The car button on the CarPlay home screen; tapping it sends requestUI.

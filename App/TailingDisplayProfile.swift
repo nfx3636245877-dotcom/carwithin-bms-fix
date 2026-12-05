@@ -114,7 +114,8 @@ enum TailingDisplayProfile: Equatable, Sendable {
     /// 2026 款极核 AE4i Pro+ 这类新一代 6.2 寸仪表：面板像素 2048×968
     /// （1024×484 的 2 倍），媒体配置阶段就上报这个尺寸。
     case zeehoAE4i
-    /// 极核 AE5i Pro 6.2 寸仪表：媒体协商上报 1024×600，按 1024×600 一比一请求 CarPlay 画面。
+    /// 极核 AE5i Pro 6.2 寸仪表：多数实车上报 1024×488（6.2 寸宽屏，按 1024×480 一比一输出满屏零缩放），
+    /// 也兼容上报 1024×600 的仪表版本。
     case zeehoAE5i
 
     var isZeeho: Bool { self != .tailing43 }
@@ -123,11 +124,10 @@ enum TailingDisplayProfile: Equatable, Sendable {
     var preferredSize: InstrumentFrameSize {
         switch self {
         case .tailing43: return InstrumentFrameSize(width: 480, height: 272)
-        case .zeeho62, .zeehoAE2: return InstrumentFrameSize(width: 1024, height: 480)
+        case .zeeho62, .zeehoAE2, .zeehoAE5i: return InstrumentFrameSize(width: 1024, height: 480)
         case .zeehoSEPlus: return InstrumentFrameSize(width: 800, height: 480)
         // 按面板像素向 CarPlay 请求画面，缩放时才能一比一，不白白放大 2 倍。
         case .zeehoAE4i: return InstrumentFrameSize(width: 2048, height: 968)
-        case .zeehoAE5i: return InstrumentFrameSize(width: 1024, height: 600)
         }
     }
 
@@ -161,12 +161,22 @@ enum TailingDisplayProfile: Equatable, Sendable {
                   reported.width >= reported.height, reported.width.isMultiple(of: 2),
                   reported.height.isMultiple(of: 2) else { return nil }
             return reported
-        case .zeehoAE4i, .zeehoAE5i:
+        case .zeehoAE4i:
             // 仪表上报的多半就是它自己解码缓冲区的尺寸：2048×968 是 1024×484 面板的
-            // 2 倍上报，AE5i Pro 上报 1024×600。按上报尺寸原样编码。
+            // 2 倍上报。按上报尺寸原样编码。
             guard (1024...2048).contains(reported.width), (480...1080).contains(reported.height),
                   reported.width >= reported.height, reported.width.isMultiple(of: 2),
                   reported.height.isMultiple(of: 2) else { return nil }
+            return reported
+        case .zeehoAE5i:
+            // 实车常见 1024×488 宽屏：按 1024×480 输出以与 CarPlay 源画面一比一匹配（无黑边、零缩放低延迟）；
+            // 若仪表实际报 1024×484 或 1024×600 等尺寸则原样编码。
+            guard (1024...2048).contains(reported.width), (480...1080).contains(reported.height),
+                  reported.width >= reported.height, reported.width.isMultiple(of: 2),
+                  reported.height.isMultiple(of: 2) else { return nil }
+            if reported.width == 1024 && (reported.height == 488 || reported.height == 480) {
+                return InstrumentFrameSize(width: 1024, height: 480)
+            }
             return reported
         }
     }

@@ -46,6 +46,8 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private var retryDelay: TimeInterval = 2
     private var disconnecting: [UUID: TimeInterval] = [:]
     private var consecutiveWriteErrors = 0
+    private var rxTotalBytes = 0
+    private var rxSample: [UInt8] = []
     private var foregroundObserver: NSObjectProtocol?
     private var access: BMSAccessStore.Access?
     private(set) var status = "未连接 BMS"
@@ -349,6 +351,17 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         guard enabled,item === peripheral else{return}
         if error==nil {
             let characteristics = service.characteristics ?? []
+            if selectedFamily == .ant {
+                let desc = characteristics.map { c in
+                    var flags = ""
+                    if c.properties.contains(.write) { flags += "W" }
+                    if c.properties.contains(.writeWithoutResponse) { flags += "w" }
+                    if c.properties.contains(.notify) { flags += "N" }
+                    if c.properties.contains(.indicate) { flags += "I" }
+                    return "\(c.uuid.uuidString)(\(flags))"
+                }.joined(separator: ",")
+                onLog?("BMS 通道扫描：svc=\(service.uuid.uuidString) chars=[\(desc)]")
+            }
             let properties = characteristics.map { item in
                 (uuid: item.uuid, canWrite: item.properties.contains(.write) || item.properties.contains(.writeWithoutResponse),
                  canNotify: item.properties.contains(.notify) || item.properties.contains(.indicate))
@@ -380,7 +393,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         }
         writer = next.writer
         reader = next.reader
-        sendQueue=[];writePending=false;sample=nil;lastValidAt=nil
+        sendQueue=[];writePending=false;sample=nil;lastValidAt=nil;rxTotalBytes=0;rxSample=[]
         parser=BMSReadOnlyProtocol(family:selectedFamily,password:access?.password,mac:access?.mac)
         channelAt=ProcessInfo.processInfo.systemUptime
         update("正在订阅 \(selectedFamily.shortName) 候选通道 \(linkIndex+1)/\(links.count)…", phase: .subscribing)
@@ -398,6 +411,10 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     }
     func peripheral(_ item:CBPeripheral,didUpdateValueFor characteristic:CBCharacteristic,error:Error?) {
         guard enabled,item === peripheral,characteristic === reader,error==nil,let data=characteristic.value else{return}
+        if lastValidAt == nil {
+            rxTotalBytes += data.count
+            if rxSample.count < 64 { rxSample.append(contentsOf: data.prefix(64 - rxSample.count)) }
+        }
         let now=ProcessInfo.processInfo.systemUptime
         for reading in parser.append(data,now:now) {
             sample=ANTBMSSample(reading:reading,uptime:now);lastValidAt=now;lastReadingUptime=now;retryDelay=2;consecutiveWriteErrors=0
@@ -459,6 +476,10 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             let steadyTimeout=selectedFamily == .ant ? 20.0:12.0
             if now-(lastValidAt ?? channelAt)>(lastValidAt == nil ? firstTimeout:steadyTimeout){
                 if let error=parser.error{onLog?(error)}
+                if lastValidAt == nil {
+                    let hex = rxSample.map { String(format: "%02x", $0) }.joined(separator: " ")
+                    onLog?("BMS 通道超时诊断：w=\(writer?.uuid.uuidString ?? "-") r=\(reader?.uuid.uuidString ?? "-") rx=\(rxTotalBytes)B hex=[\(hex)]")
+                }
                 if selectedFamily == .ant, lastValidAt != nil {
                     failConnection(CWL("蚂蚁 BMS 实时数据中断，正在重连已选设备"))
                 } else {

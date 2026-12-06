@@ -21,8 +21,8 @@ final class BMSDLSession {
     private(set) var error: String?
     private(set) var halted = false
     var isAuthenticated: Bool { shared.count == 32 }
-    static let maximumFrameBytes = 157 // 13-byte header + 142-byte full FC17 + checksum.
-    static let maximumWireBytes = 160
+    static let maximumFrameBytes = 256 // 13-byte header + up to 241-byte FC17 (e.g. 142/144-byte DB2) + checksum.
+    static let maximumWireBytes = 272
 
     init() {}
     deinit {
@@ -155,15 +155,15 @@ final class BMSDLSession {
         return frame
     }
     static func decode(_ bytes: [UInt8]) -> ANTBMSReading? {
-        guard (46...142).contains(bytes.count) else { return nil }
+        guard (46...240).contains(bytes.count) else { return nil }
         // The full layout prefixes the same basic block with a fixed 32-byte name.
         let namePrefix = bytes.prefix(32)
         let named = bytes.count >= 78 && (32...126).contains(bytes[0]) && namePrefix.allSatisfy { $0 == 0 || (32...126).contains($0) }
-        let full = bytes.count == 142 || named
+        let full = bytes.count >= 142 || named
         let offset = full ? 32 : 0, base = full ? 78 : 46
         guard bytes.count >= base else { return nil }
         let d = BMSBytes(bytes), cells = d.u8(offset + 1), sensors = d.u8(offset + 20)
-        guard (1...32).contains(cells), sensors <= 9, bytes.count >= base + cells * 2 else { return nil }
+        guard cells <= 32, sensors <= 9, bytes.count >= base + cells * 2 else { return nil }
         let voltage = Double(d.le16(offset + 10)) / 10
         guard voltage <= 650 else { return nil }
         var v = BMSValues()

@@ -27,6 +27,7 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
     MORINI_XCAPE_1200("摩托莫里尼 X-Cape 1200（实验）", StreamProfile.moriniXCape1200());
 
     val isInstrument get() = profile != null
+    val isZeeho get() = profile?.isZeeho() == true
     val isShouqu get() = this == SHOUQU_43 || this == SHOUQU_FIVE || this == SHOUQU_62
     val supportsAp get() = apGateway != null || isShouqu
     val apGateway get() = when (profile?.transport()) {

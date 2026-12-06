@@ -31,6 +31,44 @@ enum ZeehoCanvas: Int, CaseIterable, Sendable {
     }
 }
 
+/// 极核全系可选 CarPlay 源分辨率（默认跟随车型预设）。
+enum ZeehoResolution: Int, CaseIterable, Sendable {
+    case auto = 0
+    case r800x480 = 1
+    case r1024x480 = 2
+    case r1024x600 = 3
+    case r1280x720 = 4
+    case r1280x800 = 5
+    case r1600x770 = 6
+    case r2048x968 = 7
+
+    var title: String {
+        switch self {
+        case .auto: return CWL("默认（按车型）")
+        case .r800x480: return "800×480"
+        case .r1024x480: return "1024×480"
+        case .r1024x600: return "1024×600"
+        case .r1280x720: return "1280×720"
+        case .r1280x800: return "1280×800"
+        case .r1600x770: return "1600×770"
+        case .r2048x968: return "2048×968"
+        }
+    }
+
+    var size: InstrumentFrameSize? {
+        switch self {
+        case .auto: return nil
+        case .r800x480: return InstrumentFrameSize(width: 800, height: 480)
+        case .r1024x480: return InstrumentFrameSize(width: 1024, height: 480)
+        case .r1024x600: return InstrumentFrameSize(width: 1024, height: 600)
+        case .r1280x720: return InstrumentFrameSize(width: 1280, height: 720)
+        case .r1280x800: return InstrumentFrameSize(width: 1280, height: 800)
+        case .r1600x770: return InstrumentFrameSize(width: 1600, height: 770)
+        case .r2048x968: return InstrumentFrameSize(width: 2048, height: 968)
+        }
+    }
+}
+
 /// 仪表输出的编码码率。自动档按 profile 的像素倍率从 2.5 Mbit/s 起算并随帧率放大；
 /// 手动档直接给定值。码率越高越清晰，也越吃仪表 Wi-Fi 和解码能力。
 enum ZeehoBitrate: Int, CaseIterable, Sendable {

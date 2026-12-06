@@ -152,6 +152,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let zeehoAE4iFrameRateControl = ChoiceMenu(items: ZeehoFrameRate.allCases.map(\.title))
     private let zeehoAE4iBitrateControl = ChoiceMenu(items: ZeehoBitrate.allCases.map(\.title))
     private let zeehoAE4iEncodeProfileControl = ChoiceMenu(items: ZeehoEncodeProfile.allCases.map(\.title))
+    private let zeehoResolutionControl = ChoiceMenu(items: ZeehoResolution.allCases.map(\.title))
+    private let zeehoCommonFrameRateControl = ChoiceMenu(items: ZeehoFrameRate.allCases.map(\.title))
     private let audioRoutePicker: AVRoutePickerView = {
         let picker = AVRoutePickerView()
         picker.prioritizesVideoDevices = false
@@ -170,12 +172,25 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var audioRouteDescription: String {
         AVAudioSession.sharedInstance().currentRoute.outputs.map { "\($0.portName)（\($0.portType.rawValue)）" }.joined(separator: "、")
     }
+    private var selectedZeehoResolution: ZeehoResolution {
+        ZeehoResolution(rawValue: zeehoResolutionControl.selectedSegmentIndex) ?? .auto
+    }
+    private var selectedZeehoCommonFrameRate: ZeehoFrameRate {
+        let rates = ZeehoFrameRate.allCases
+        let index = max(0, min(zeehoCommonFrameRateControl.selectedSegmentIndex, rates.count - 1))
+        return rates[index]
+    }
     private var selectedZeehoFrameRate: ZeehoFrameRate {
         if outputMode == .zeehoAE4i || outputMode == .zeehoAE6 || outputMode == .zeehoAE8 { return selectedZeehoAE4iFrameRate }
-        guard outputMode == .zeehoSEPlus else { return .fps25 }
-        let rates = ZeehoFrameRate.allCases
-        let index = max(0, min(zeehoSEPlusFrameRateControl.selectedSegmentIndex, rates.count - 1))
-        return rates[index]
+        if outputMode == .zeehoSEPlus {
+            let rates = ZeehoFrameRate.allCases
+            let index = max(0, min(zeehoSEPlusFrameRateControl.selectedSegmentIndex, rates.count - 1))
+            return rates[index]
+        }
+        if outputMode == .zeeho || outputMode == .zeehoAE5i || outputMode == .zeehoAE2 {
+            return selectedZeehoCommonFrameRate
+        }
+        return .fps25
     }
     private var selectedZeehoAE4iFrameRate: ZeehoFrameRate {
         let rates = ZeehoFrameRate.allCases
@@ -1349,6 +1364,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     /// screen and any lighter level chosen by CWL("自动重启").
     private func zeehoSourceSize(for profile: TailingDisplayProfile) -> InstrumentFrameSize {
         if outputMode == .qjSaisai450 { return .init(width: 800, height: 400) }
+        if let custom = selectedZeehoResolution.size { return custom }
         return profile == .zeehoSEPlus ? selectedZeehoCanvas.size : profile.preferredSize
     }
 
@@ -2595,6 +2611,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         zeehoAE4iFrameRateControl.isEnabled = value
         zeehoAE4iBitrateControl.isEnabled = value
         zeehoAE4iEncodeProfileControl.isEnabled = value
+        zeehoResolutionControl.isEnabled = value
+        zeehoCommonFrameRateControl.isEnabled = value
         cfmotoAddressField.isEnabled = value
         eylinkAddressField.isEnabled = value
         ninebotAddressField.isEnabled = value
@@ -2944,6 +2962,12 @@ extension ReceiverViewController {
         zeehoAE4iEncodeProfileControl.selectedSegmentIndex = ZeehoEncodeProfile.allCases.firstIndex(of: savedAE4iProfile) ?? 0
         zeehoAE4iEncodeProfileControl.addTarget(self, action: #selector(zeehoAE4iSettingsChanged), for: .valueChanged)
         zeehoSEPlusVideoModeControl.addTarget(self, action: #selector(zeehoVideoSettingsChanged), for: .valueChanged)
+        let savedZeehoResolution = ZeehoResolution(rawValue: defaults.integer(forKey: "zeehoCustomResolution")) ?? .auto
+        zeehoResolutionControl.selectedSegmentIndex = savedZeehoResolution.rawValue
+        zeehoResolutionControl.addTarget(self, action: #selector(zeehoCommonSettingsChanged), for: .valueChanged)
+        let savedCommonFrameRate = ZeehoFrameRate(rawValue: defaults.integer(forKey: "zeehoCommonFrameRate")) ?? .fps25
+        zeehoCommonFrameRateControl.selectedSegmentIndex = ZeehoFrameRate.allCases.firstIndex(of: savedCommonFrameRate) ?? 0
+        zeehoCommonFrameRateControl.addTarget(self, action: #selector(zeehoCommonSettingsChanged), for: .valueChanged)
         for field in [eryaVideoPortField, eryaControlPortField] {
             field.keyboardType = .numberPad
             field.addTarget(self, action: #selector(saveMotorcycleAddress), for: .editingDidEnd)
@@ -3046,6 +3070,15 @@ extension ReceiverViewController {
         defaults.set(selectedZeehoAE4iFrameRate.rawValue, forKey: "zeehoAE4iFrameRate")
         defaults.set(selectedZeehoAE4iBitrate.rawValue, forKey: "zeehoAE4iBitrate")
         defaults.set(selectedZeehoAE4iEncodeProfile.rawValue, forKey: "zeehoAE4iEncodeProfile")
+        refreshVideoOutputSummary()
+        reloadVisibleSettings()
+    }
+    @objc private func zeehoCommonSettingsChanged() {
+        guard !running else { return }
+        let defaults = UserDefaults.standard
+        defaults.set(selectedZeehoResolution.rawValue, forKey: "zeehoCustomResolution")
+        defaults.set(selectedZeehoCommonFrameRate.rawValue, forKey: "zeehoCommonFrameRate")
+        updateVideoAspect()
         refreshVideoOutputSummary()
         reloadVisibleSettings()
     }
@@ -4147,6 +4180,10 @@ extension ReceiverViewController {
             }
             if outputMode != .qjSaisai450 {
                 rows.append(.control("车把按键联动 CarPlay", icon: ("gamecontroller.fill", .systemTeal), zeehoHandlebarInputSwitch))
+                rows.append(.control(CWL("分辨率"), icon: ("arrow.up.left.and.arrow.down.right", .systemGreen), zeehoResolutionControl))
+                if outputMode == .zeeho || outputMode == .zeehoAE5i || outputMode == .zeehoAE2 {
+                    rows.append(.control(CWL("仪表目标帧率"), icon: ("gauge.with.dots.needle.67percent", .systemGreen), zeehoCommonFrameRateControl))
+                }
             }
             if outputMode == .zeehoAE4i || outputMode == .zeehoAE6 || outputMode == .zeehoAE8 {
                 rows.append(.info(CWL("画面规格"), outputMode == .zeehoAE8 ? "跟随仪表上报尺寸 · 默认 1280×800 · H.264" : CWL("跟随仪表上报尺寸 · 最高 2048×968 · H.264")))

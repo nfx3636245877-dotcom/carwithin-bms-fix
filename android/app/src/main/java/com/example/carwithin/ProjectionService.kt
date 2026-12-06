@@ -55,6 +55,8 @@ internal data class ProjectionState(
     val browserSound: Boolean = false,
     val browserScreens: List<String> = emptyList(),
     val vehicleLabel: String = "",
+    val zeehoResolution: String = "auto",
+    val zeehoFps: Int = 0,
 )
 
 class ProjectionService : Service() {
@@ -115,7 +117,9 @@ class ProjectionService : Service() {
                 model = savedModel ?: it.model, browserScreens = savedBrowserScreens(),
                 browserSound = settings.getBoolean("browser_sound", false),
                 showAllP2pDevices = settings.getBoolean("show_all_p2p_devices", false),
-                vehicleLabel = settings.getString("vehicle_label", "").orEmpty())
+                vehicleLabel = settings.getString("vehicle_label", "").orEmpty(),
+                zeehoResolution = settings.getString("zeeho_resolution", "auto") ?: "auto",
+                zeehoFps = settings.getInt("zeeho_fps", 0))
         }
         vehicleBle = NinebotVehicleBle(this, ::record, ::vehicleNavigationChanged)
         p2p = P2pController(this, object : P2pController.Listener {
@@ -269,6 +273,18 @@ class ProjectionService : Service() {
         settings.edit().putInt("fps", fps).apply()
     }
 
+    internal fun selectZeehoResolution(value: String) {
+        if (output != null) return
+        mutableState.update { it.copy(zeehoResolution = value) }
+        settings.edit().putString("zeeho_resolution", value).apply()
+    }
+
+    internal fun selectZeehoFps(fps: Int) {
+        if (output != null) return
+        mutableState.update { it.copy(zeehoFps = fps) }
+        settings.edit().putInt("zeeho_fps", fps).apply()
+    }
+
     internal fun displayArea(model: InstrumentModel) =
         requireNotNull(model.profile).let { profile ->
             OutputDisplayArea.decode(settings.getString("output_area_${model.name}", null))
@@ -393,10 +409,22 @@ class ProjectionService : Service() {
         val settings = state.value
         val model = settings.model
         val preset = model.profile ?: return
-        val profile = if (model == InstrumentModel.NINEBOT_FIVE) {
-            StreamProfile(preset.width(), preset.height(), settings.fps.coerceAtMost(30),
-                preset.bitrate(), 0, StreamProfile.Scale.FIT)
-        } else preset
+        val profile = when {
+            model == InstrumentModel.NINEBOT_FIVE -> StreamProfile(
+                preset.width(), preset.height(), settings.fps.coerceAtMost(30),
+                preset.bitrate(), 0, StreamProfile.Scale.FIT
+            )
+            model.isZeeho && (settings.zeehoResolution != "auto" || settings.zeehoFps > 0) -> {
+                val dims = settings.zeehoResolution.split("x").mapNotNull { it.toIntOrNull() }
+                val w = if (dims.size == 2) dims[0] else preset.width()
+                val h = if (dims.size == 2) dims[1] else preset.height()
+                val fps = if (settings.zeehoFps > 0) settings.zeehoFps else preset.fps()
+                val scaledBitrate = (preset.bitrate().toLong() * w * h / (preset.width().toLong() * preset.height()) * fps / preset.fps())
+                    .coerceIn(2_000_000L, 12_000_000L).toInt()
+                StreamProfile(w, h, fps, scaledBitrate, 0, preset.scale(), preset.codec(), preset.jpegQuality(), preset.transport())
+            }
+            else -> preset
+        }
         var failed: String? = null
         session = InstrumentOutput(
             this, target, profile, if (testPattern) null else preview, displayArea(model),

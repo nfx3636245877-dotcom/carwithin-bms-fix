@@ -80,6 +80,9 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
             if(height==600 && reportedWidth==1024 && (reportedHeight==488 || reportedHeight==480 || reportedHeight==484)) return true;
             return false;
         }
+        if(width==800 || (width==1280 && height==720) || width==1600)
+            return reportedWidth>=480 && reportedHeight>=272 && reportedWidth<=2048 && reportedHeight<=1200 &&
+                reportedWidth>=reportedHeight && reportedWidth%2==0 && reportedHeight%2==0;
         return reportedWidth==1024 && (reportedHeight==480 || reportedHeight==488);
     }
     public String label(){return transport==Transport.ZEEHO_SE_PLUS_TCP?"极核 SE+ 5/5.5 寸 H.264 / TCP":transport==Transport.ZEEHO_AE2_TCP?"极核 AE2 Pro 5 寸 H.264 / TCP":transport==Transport.ZEEHO_TCP?(width==1280&&height==800?"极核 AE8 8 寸 H.264 / TCP":"极核 6.2 寸 H.264 / TCP"):transport==Transport.TAILING_TCP?"台铃 4.3 寸 JPEG / TCP":codec==Codec.JPEG?"九号 4.3 寸 JPEG（测试）":transport==Transport.KCP?"九号 7 寸 H.264 / KCP（实验）":"九号 H.264";}
@@ -105,14 +108,16 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
         if((transport==Transport.ZEEHO_SE_PLUS_TCP || transport==Transport.ZEEHO_AE2_TCP) && codec!=Codec.H264)
             throw new IllegalArgumentException("极核 TCP 模式需要 H.264");
         if(transport==Transport.ZEEHO_TCP && (codec!=Codec.H264 ||
-                !(width==1024 && (height==480 || height==600) || width==2048 && height==968 || width==1280 && height==800)))
+                !(width==800 && height==480 || width==1024 && (height==480 || height==600) ||
+                  width==1280 && (height==720 || height==800) || width==1600 && height==770 ||
+                  width==2048 && height==968)))
             throw new IllegalArgumentException("极核 TCP 模式需要预设对应的 H.264 尺寸");
         if(transport==Transport.TAILING_TCP && codec!=Codec.JPEG)throw new IllegalArgumentException("台铃TCP模式仅支持JPEG");
         int maxWidth=transport==Transport.ZEEHO_TCP?2048:1920;
         if(width<64||height<64||width>maxWidth||height>1920||(long)width*height>2073600||width%2!=0||height%2!=0)
             throw new IllegalArgumentException("宽高须为允许范围内的偶数，总像素不超过1920×1080");
-        if(fps<5||fps>30||bitrate<250000||bitrate>8000000||rotation%90!=0||rotation<0||rotation>270||scale==null||codec==null||transport==null||jpegQuality<30||jpegQuality>95)
-            throw new IllegalArgumentException("帧率5–30，码率250–8000kbps，旋转0/90/180/270度");
+        if(fps<5||fps>60||bitrate<250000||bitrate>12000000||rotation%90!=0||rotation<0||rotation>270||scale==null||codec==null||transport==null||jpegQuality<30||jpegQuality>95)
+            throw new IllegalArgumentException("帧率5–60，码率250–12000kbps，旋转0/90/180/270度");
     }
     /** Output placement in display coordinates, independent of Android so scaling can be tested. */
     public float[] rect(int sourceWidth,int sourceHeight) {

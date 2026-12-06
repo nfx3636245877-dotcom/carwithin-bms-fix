@@ -908,6 +908,49 @@ class MainActivity : ComponentActivity() {
         var editingArea by remember(state.model) { mutableStateOf(false) }
         Group("输出设置") {
             ModelSelector(service, state)
+            if (state.model.isZeeho) {
+                var pickingRes by remember { mutableStateOf(false) }
+                var pickingFps by remember { mutableStateOf(false) }
+                val resOptions = listOf(
+                    "auto" to "默认（按车型）",
+                    "800x480" to "800×480",
+                    "1024x480" to "1024×480",
+                    "1024x600" to "1024×600",
+                    "1280x720" to "1280×720",
+                    "1280x800" to "1280×800",
+                    "1600x770" to "1600×770",
+                    "2048x968" to "2048×968",
+                )
+                val fpsOptions = listOf(0 to "默认（按车型）", 25 to "25 FPS", 30 to "30 FPS", 45 to "45 FPS", 50 to "50 FPS", 60 to "60 FPS（实验）")
+                Rule()
+                Box {
+                    Setting(Icons.Outlined.Settings, Green, "极核分辨率",
+                        resOptions.find { it.first == state.zeehoResolution }?.second ?: "默认（按车型）",
+                        enabled = !state.outputRunning) { pickingRes = true }
+                    DropdownMenu(pickingRes, onDismissRequest = { pickingRes = false }) {
+                        resOptions.forEach { (key, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                                service.selectZeehoResolution(key)
+                                pickingRes = false
+                            })
+                        }
+                    }
+                }
+                Rule()
+                Box {
+                    Setting(ImageVector.vectorResource(R.drawable.ic_frame_speed), Green, "极核目标帧率",
+                        fpsOptions.find { it.first == state.zeehoFps }?.second ?: "默认（按车型）",
+                        enabled = !state.outputRunning) { pickingFps = true }
+                    DropdownMenu(pickingFps, onDismissRequest = { pickingFps = false }) {
+                        fpsOptions.forEach { (fps, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                                service.selectZeehoFps(fps)
+                                pickingFps = false
+                            })
+                        }
+                    }
+                }
+            }
             Rule()
             Setting(Icons.Outlined.Build, Gray, "显示区域", enabled = !state.outputRunning) { editingArea = true }
             Rule()

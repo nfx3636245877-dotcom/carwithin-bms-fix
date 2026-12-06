@@ -424,6 +424,11 @@ class ProjectionService : Service() {
                     }
                 }
             },
+            onButton = { code, type ->
+                main.post {
+                    if (output === session) handleZeehoButton(code, type)
+                }
+            },
         )
         output = session
         if (!testPattern) source?.enableInstrument(true)
@@ -565,6 +570,31 @@ class ProjectionService : Service() {
         val height = session.link.canvasHeight
         if (!session.hasPicture || width <= 0 || height <= 0) return false
         return session.link.touch(action, (x * width).toInt(), (y * height).toInt())
+    }
+
+    /** 将极核车把按键（0x10350 ECBtnCode）映射为 CarLife 硬件按键。仅响应单击(2)/长按(4)。 */
+    private fun handleZeehoButton(code: Int, type: Int) {
+        if (type != 2 && type != 4) return
+        val carLifeKey = when (code) {
+            0x1103 -> 21 // MOVE_LEFT
+            0x1104 -> 22 // MOVE_RIGHT
+            0x1105 -> 23 // MOVE_UP
+            0x1106 -> 24 // MOVE_DOWN
+            0x1107 -> 20 // OK
+            0x2010 -> 1  // HOME
+            0x2012 -> 14 // BACK
+            0x1030 -> 33 // VR_START (语音助手)
+            0x1040 -> 31 // MEDIA_START
+            0x1041 -> 16 // SEEK_ADD (下一曲)
+            0x1042 -> 15 // SEEK_SUB (上一曲)
+            0x1050 -> 17 // VOLUME_UP
+            0x1051 -> 18 // VOLUME_DOWN
+            0x1300 -> 2  // PHONE_CALL
+            else -> return
+        }
+        if (source?.link?.hardKey(carLifeKey) == true) {
+            record(String.format(java.util.Locale.US, "极核按键 0x%04X (type=%d) → CarLife 键 %d", code, type, carLifeKey))
+        }
     }
 
     internal fun record(message: String) {

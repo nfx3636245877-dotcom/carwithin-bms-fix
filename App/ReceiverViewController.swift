@@ -144,6 +144,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let qjZeehoAddressField = UITextField()
     private let zeehoSEPlusAutomaticSwitch = UISwitch()
     private let zeeho62AutomaticSwitch = UISwitch()
+    private let zeehoHandlebarInputSwitch = UISwitch()
     private let zeehoSEPlusFrameRateControl = ChoiceMenu(items: ZeehoFrameRate.allCases.map(\.title))
     private let zeehoSEPlusCanvasControl = ChoiceMenu(items: ZeehoCanvas.allCases.map(\.title))
     private let zeehoSEPlusVideoModeControl = ChoiceMenu(items: ZeehoVideoMode.allCases.map(\.title))
@@ -1465,6 +1466,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         if !keepAliveSwitch.isOn { keepAlive.stop() }
         else if running, UIApplication.shared.applicationState == .active { keepAlive.start() }
     }
+    @objc private func zeehoHandlebarInputChanged() {
+        UserDefaults.standard.set(zeehoHandlebarInputSwitch.isOn, forKey: "zeehoHandlebarInput")
+    }
     @objc private func appearanceChanged() {
         UserDefaults.standard.set(appearanceControl.selectedSegmentIndex, forKey: "carPlayAppearance")
         applyAppearance()
@@ -1694,7 +1698,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         config.browserAudio = soundOutput == .browser && config.videoOutputPort != nil && outputMode == .browser
         if outputMode == .airPlay, config.videoOutputPort != nil { config.airPlayStreamID = UUID() }
         if let profile = outputMode.zeehoProfile {
-            config.zeehoHandlebarInput = outputMode == .zeehoAE6
+            config.zeehoHandlebarInput = zeehoHandlebarInputSwitch.isOn
             config.zeehoProfile = profile
             config.zeehoQianjiang = outputMode == .qjSaisai450
             config.zeehoFrameRate = selectedZeehoFrameRate
@@ -2902,6 +2906,8 @@ extension ReceiverViewController {
         pictureInPictureTiming.addTarget(self, action: #selector(pictureInPictureTimingChanged), for: .valueChanged)
         keepAliveSwitch.isOn = defaults.object(forKey: "backgroundKeepAlive") as? Bool ?? true
         keepAliveSwitch.addTarget(self, action: #selector(keepAliveChanged), for: .valueChanged)
+        zeehoHandlebarInputSwitch.isOn = defaults.object(forKey: "zeehoHandlebarInput") as? Bool ?? true
+        zeehoHandlebarInputSwitch.addTarget(self, action: #selector(zeehoHandlebarInputChanged), for: .valueChanged)
         let savedOutput = defaults.object(forKey: "headUnitOutputV2") as? Int
         let previousOutput = defaults.object(forKey: "headUnitOutput") as? Int
         let legacyOutput: HeadUnitOutput = defaults.bool(forKey: "carLifeEnabled") ? .carLife : .browser
@@ -4134,6 +4140,9 @@ extension ReceiverViewController {
                 rows.append(.info(CWL("仪表画面"), "800×400 · H.264"))
             } else {
                 rows.append(.control("自动查找仪表 IP", icon: ("network", .systemBlue), outputMode == .zeehoSEPlus ? zeehoSEPlusAutomaticSwitch : zeeho62AutomaticSwitch))
+            }
+            if outputMode != .qjSaisai450 {
+                rows.append(.control("车把按键联动 CarPlay", icon: ("gamecontroller.fill", .systemTeal), zeehoHandlebarInputSwitch))
             }
             if outputMode == .zeehoAE4i || outputMode == .zeehoAE6 {
                 rows.append(.info(CWL("画面规格"), CWL("跟随仪表上报尺寸 · 最高 2048×968 · H.264")))

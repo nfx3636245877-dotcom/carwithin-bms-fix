@@ -64,10 +64,10 @@ jobs:
           TAG="android-v${VERSION}-bms-fix"
           TITLE="CarWithin Android ${TAG}"
           APK_PATH="dist-android/${APK_NAME}"
-          NOTES="基于原项目 @xmz28 / xmz28/CarWithin Android 版构建（${TAG}）：
-          - 新增极核 AE4i Pro+ 6.2 寸（CFDL29 / 1024×484）投屏适配与 MotoPlay 扩展通知确认（0x103b0 / 0x10350）
-          - 新增蚂蚁 ANT BMS（FFE0/FFE1）蓝牙实时读取、断线防闪烁重连与仪表画面 BMS 卡片叠加
-          - 本次构建为可直接安装的 Debug APK，不含任何 iOS 签名/MFi 证书"
+          NOTES="基于原项目 @xmz28 / xmz28/CarWithin Android 1.0.10 同步构建（${TAG}）：
+          - 新增极核全系车把按键联动 CarLife（0x10350 方向键/确认/返回/主页/切歌/语音透传至 CarLife 硬件按键）
+          - 包含极核 AE2 Pro 5 寸、SE+、AE4i Pro+、AE5i Pro 及 20+ 仪表档位，叠加 0x10350 防断连与 1024×484/488 尺寸兼容
+          - 包含完整多品牌 BMS 卡片、骑行记录电压趋势与多品牌 CarLife 切换"
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" "${APK_PATH}" --clobber
           else

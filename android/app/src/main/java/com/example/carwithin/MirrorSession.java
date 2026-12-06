@@ -17,6 +17,7 @@ public final class MirrorSession {
         void stats(String message);
         void finished();
         default void finished(String reason) { finished(); }
+        default void button(int code, int type) {}
     }
     public interface FrameSource {
         boolean draw(Canvas canvas, Paint paint, int frame);

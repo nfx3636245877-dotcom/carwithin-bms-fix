@@ -109,7 +109,23 @@ final class TailingConnection implements AutoCloseable {
                 TailingProtocol.Message m=TailingProtocol.read(in,zeeho());int cmd=m.command();String response=null;boolean reply=true;
                 switch(cmd) {
                     case 0x10000:case 0x20000:case 0x10740:case 0x10040:case 0x70000000:break;
-                    case 0x103b0:case 0x103a0:case 0x10470:case 0x104a0:case 0x10020:case 0x10350:
+                    case 0x10350:
+                        if(!profile.usesNewZeehoMedia())throw new IOException("未支持的仪表扩展通知");
+                        try {
+                            JSONObject btn=json(m);
+                            if(btn.has("code") && btn.has("type")) listener.button(btn.getInt("code"),btn.getInt("type"));
+                        } catch(Exception ignored) {
+                            byte[] raw=m.payload();
+                            if(raw.length>=4) {
+                                int bCode=(raw[0]&0xff)|((raw[1]&0xff)<<8);
+                                int bType=(raw[2]&0xff)|((raw[3]&0xff)<<8);
+                                listener.button(bCode,bType);
+                            }
+                        }
+                        sendControl(s,cmd+1,m.id(),null);
+                        reply=false;
+                        break;
+                    case 0x103b0:case 0x103a0:case 0x10470:case 0x104a0:case 0x10020:
                         if(!profile.usesNewZeehoMedia())throw new IOException("未支持的仪表扩展通知");
                         sendControl(s,cmd+1,m.id(),null);
                         reply=false;

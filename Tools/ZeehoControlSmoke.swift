@@ -22,10 +22,12 @@ struct ZeehoControlSmoke {
                 return encoded.subdata(in: offset..<(offset + count))
             }
             precondition(response.payload.isEmpty && response.identifier == identifier)
-            for otherProfile: TailingDisplayProfile in [.zeeho62, .zeehoAE2, .zeehoAE5i, .tailing43] {
+            for otherProfile: TailingDisplayProfile in [.zeeho62, .zeehoAE5i, .tailing43] {
                 let excluded = try TailingProtocol.zeehoExtensionReply(to: request, profile: otherProfile)
                 precondition(excluded == nil)
             }
+            let ae2Reply = try TailingProtocol.zeehoExtensionReply(to: request, profile: .zeehoAE2)
+            precondition(ae2Reply == encoded)
             let ae4iReply = try TailingProtocol.zeehoExtensionReply(to: request, profile: .zeehoAE4i)
             precondition(ae4iReply == encoded)
             let repeatedReply = try TailingProtocol.zeehoExtensionReply(to: response, profile: .zeehoSEPlus)

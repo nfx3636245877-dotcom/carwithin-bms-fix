@@ -49,6 +49,7 @@ final class TailingConnection: @unchecked Sendable {
     private var video: TailingSocket?
     private var reverseControl: TailingSocket?
     private var sentH264Prefix = false
+    private var isCfmotoDashboard = false
     private var mediaStarted = false
     private var mediaSize: InstrumentFrameSize?
     private var isZeeho: Bool { profile.isZeeho }
@@ -330,10 +331,10 @@ final class TailingConnection: @unchecked Sendable {
                     return text.count <= 40 ? "\(key)=\(text)" : "\(key)=<\(text.count)字符>"
                 }.joined(separator: "，")
                 log(CWL("仪表能力字段：{1}", [summary]))
-                // com.cfmoto.dashboard（如 AE8 8 寸 CFDL17）视频通道不带 8 字节全零前缀，与 PxcConnection 一致。
+                // com.cfmoto.dashboard（如 AE8 8 寸 CFDL17）视频通道不带 8 字节全零前缀，且媒体应答与春风 PxcConnection 一致。
                 if (object["package_name"] as? String) == "com.cfmoto.dashboard" {
-                    condition.lock(); sentH264Prefix = true; condition.unlock()
-                    log("检测到 com.cfmoto.dashboard 固件，H.264 视频帧跳过 8 字节前缀")
+                    condition.lock(); sentH264Prefix = true; isCfmotoDashboard = true; condition.unlock()
+                    log("检测到 com.cfmoto.dashboard 固件，启用春风媒体应答与无前缀 H.264")
                 }
                 // 实验：把仪表声明的扩展能力位原样回传，部分固件凭此决定是否转发车把按键（0x10350）。
                 if isZeeho, onInput != nil, let ex = object["supportFunctionEx"] as? NSNumber {
@@ -473,10 +474,25 @@ final class TailingConnection: @unchecked Sendable {
                     throw TailingError.protocolFailure("仪表已改为 \(size)，请重新连接以切换编码尺寸")
                 }
                 mediaSize = size
+                let cfmotoDash = isCfmotoDashboard
                 condition.unlock()
-                payload = TailingProtocol.mediaConfiguration(size: size, h264: isZeeho)
+                if cfmotoDash {
+                    let rawEncoder = request.payload.uint32LE(8)
+                    let replyEncoder: UInt32 = rawEncoder == 0 ? 2 : rawEncoder
+                    let extFlag: UInt8? = request.payload.count >= 30 ? request.payload[request.payload.startIndex + 29] : nil
+                    var reply = Data()
+                    reply.appendLE(replyEncoder)
+                    reply.appendLE(UInt16(size.width))
+                    reply.appendLE(UInt16(size.height))
+                    if let extFlag { reply.append(extFlag) }
+                    payload = reply
+                    let headHex = request.payload.prefix(32).map { String(format: "%02x", $0) }.joined()
+                    log("媒体身份回显校验通过（春风格式），仪表报告 \(reported)，encoder=\(replyEncoder) ext=\(extFlag.map(String.init) ?? "-") → \(size) [\(headHex)]")
+                } else {
+                    payload = TailingProtocol.mediaConfiguration(size: size, h264: isZeeho)
+                    log("媒体身份回显校验通过，仪表报告 \(reported)，回应 \(isZeeho ? "H.264" : "JPEG") / \(size)")
+                }
                 response = 0x11
-                log("媒体身份回显校验通过，仪表报告 \(reported)，回应 \(isZeeho ? "H.264" : "JPEG") / \(size)")
             case 0x70:
                 condition.lock(); let ready = mediaSize != nil; condition.unlock()
                 guard ready else { throw TailingError.protocolFailure(CWL("仪表在配置完成前请求媒体启动")) }
@@ -485,9 +501,11 @@ final class TailingConnection: @unchecked Sendable {
                 continue
             case 0x40: response = 0x41
             case 0x30:
-                response = 0x31; payload.appendLE(UInt32(5002)); payload.appendLE(UInt32(1))
+                condition.lock(); let cfmotoDash = isCfmotoDashboard; condition.unlock()
+                response = 0x31; payload.appendLE(UInt32(cfmotoDash ? 3 : 5002)); payload.appendLE(UInt32(1))
             case 0x60:
-                response = 0x61; payload = try TailingProtocol.json(["supportFunction": 0])
+                condition.lock(); let cfmotoDash = isCfmotoDashboard; condition.unlock()
+                response = 0x61; payload = try TailingProtocol.json(cfmotoDash ? ["state": 0] : ["supportFunction": 0])
             case 0x20:
                 logInput("反控触摸 0x20", request.payload)
                 continue

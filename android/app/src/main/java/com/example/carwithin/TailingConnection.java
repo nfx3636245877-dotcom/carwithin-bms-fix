@@ -22,7 +22,8 @@ final class TailingConnection implements AutoCloseable {
     private final ExecutorService threads=Executors.newCachedThreadPool();
     private final CountDownLatch identified=new CountDownLatch(1),videoArrived=new CountDownLatch(1),mediaStarted=new CountDownLatch(1);
     private String phoneId;
-    private boolean videoPrefixSent;
+    private volatile boolean videoPrefixSent;
+    private volatile boolean cfmotoDashboard;
     private volatile Socket reverseControl;
     private boolean zeeho(){return profile.isZeeho();}
     private volatile int mediaWidth,mediaHeight;
@@ -161,7 +162,8 @@ final class TailingConnection implements AutoCloseable {
                             listener.log("仪表能力字段："+sb);
                             if("com.cfmoto.dashboard".equals(info.optString("package_name"))) {
                                 videoPrefixSent=true;
-                                listener.log("检测到 com.cfmoto.dashboard 固件，H.264 视频帧跳过 8 字节前缀");
+                                cfmotoDashboard=true;
+                                listener.log("检测到 com.cfmoto.dashboard 固件，启用春风媒体应答与无前缀 H.264");
                             }
                             if(profile.adaptiveZeeho()&&info.has("supportFunctionEx")){
                                 JSONObject echoInfo=new JSONObject(response);echoInfo.put("supportFunctionEx",info.get("supportFunctionEx"));response=echoInfo.toString();
@@ -276,7 +278,17 @@ final class TailingConnection implements AutoCloseable {
                     if(mediaStarted.getCount()==0 && (width!=mediaWidth || height!=mediaHeight))
                         throw new IOException(brand()+"仪表在启动后更改媒体尺寸");
                     mediaWidth=width;mediaHeight=height;
-                    byte[] response=ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(zeeho()?2:1).putShort((short)width).putShort((short)height).array();
+                    byte[] response;
+                    if(cfmotoDashboard) {
+                        int rawEnc=ByteBuffer.wrap(payload,8,4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+                        int enc=rawEnc==0?2:rawEnc;
+                        ByteBuffer bb=ByteBuffer.allocate(payload.length>=30?9:8).order(ByteOrder.LITTLE_ENDIAN)
+                            .putInt(enc).putShort((short)width).putShort((short)height);
+                        if(payload.length>=30) bb.put(payload[29]);
+                        response=bb.array();
+                    } else {
+                        response=ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(zeeho()?2:1).putShort((short)width).putShort((short)height).array();
+                    }
                     out.write(TailingProtocol.auxiliary(17,token,response));out.flush();configured=true;
                     listener.log("台铃媒体配置已回应："+payload.length+"字节，身份回显核对通过");break;
                 case 112:
@@ -286,10 +298,10 @@ final class TailingConnection implements AutoCloseable {
                 case 64:
                     out.write(TailingProtocol.auxiliary(65,token,null));out.flush();break;
                 case 48:
-                    out.write(TailingProtocol.auxiliary(49,token,ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(5002).putInt(1).array()));out.flush();break;
+                    out.write(TailingProtocol.auxiliary(49,token,ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(cfmotoDashboard?3:5002).putInt(1).array()));out.flush();break;
                 case 96:
                     // Only the captured single-frame pull mode is implemented; no movie credits.
-                    out.write(TailingProtocol.auxiliary(97,token,"{\"supportFunction\":0}".getBytes(StandardCharsets.UTF_8)));out.flush();break;
+                    out.write(TailingProtocol.auxiliary(97,token,(cfmotoDashboard?"{\"state\":0}":"{\"supportFunction\":0}").getBytes(StandardCharsets.UTF_8)));out.flush();break;
                 case 32:
                     if(zeeho()) {
                         StringBuilder hx=new StringBuilder();

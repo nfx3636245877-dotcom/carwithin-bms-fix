@@ -600,7 +600,7 @@ class ProjectionService : Service() {
     internal fun record(message: String) {
         if (message.isBlank()) return
         android.util.Log.i("CarWithin", message)
-        mutableState.update { it.copy(logs = (listOf(message) + it.logs).take(30)) }
+        mutableState.update { it.copy(logs = (listOf(message) + it.logs).take(150)) }
     }
 
     private fun keepRunning() {

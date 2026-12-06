@@ -540,8 +540,16 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Group("连接日志") {
                                         if (state.logs.isEmpty()) Text("暂无日志", Modifier.padding(16.dp))
-                                        else state.logs.forEach { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
-                                            style = MaterialTheme.typography.bodySmall) }
+                                        else {
+                                            Setting(Icons.Outlined.Share, Blue, "复制全部日志（${state.logs.size} 条）") {
+                                                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                cm.setPrimaryClip(android.content.ClipData.newPlainText("CarWithin 日志", state.logs.joinToString("\n")))
+                                                android.widget.Toast.makeText(this@MainActivity, "已复制日志", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                            Rule()
+                                            state.logs.forEach { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                                                style = MaterialTheme.typography.bodySmall) }
+                                        }
                                     }
                                 }
                                 Page.COFFEE, Page.THANKS -> Unit

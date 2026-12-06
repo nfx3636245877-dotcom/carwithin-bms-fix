@@ -111,22 +111,26 @@ final class TailingConnection implements AutoCloseable {
                     case 0x10000:case 0x20000:case 0x10740:case 0x10040:case 0x70000000:break;
                     case 0x10350:
                         if(!zeeho())throw new IOException("未支持的仪表扩展通知");
-                        try {
-                            JSONObject btn=json(m);
-                            int bCode=btn.has("code")?btn.getInt("code"):btn.has("btnCode")?btn.getInt("btnCode"):btn.has("key")?btn.getInt("key"):-1;
-                            if(bCode>=0) {
-                                int bType=btn.optInt("type",2);
-                                listener.button(bCode,bType);
-                            }
-                        } catch(Exception ignored) {
+                        {
                             byte[] raw=m.payload();
-                            if(raw.length>=4) {
-                                int bCode=(raw[0]&0xff)|((raw[1]&0xff)<<8);
-                                int bType=(raw[2]&0xff)|((raw[3]&0xff)<<8);
-                                listener.button(bCode,bType);
-                            } else if(raw.length==2) {
-                                int bCode=(raw[0]&0xff)|((raw[1]&0xff)<<8);
-                                listener.button(bCode,2);
+                            String text=new String(raw,StandardCharsets.UTF_8).replace("\0","").trim();
+                            listener.log("极核原始按键 0x10350 ("+raw.length+"B): "+(text.length()<=80?text:text.substring(0,80)));
+                            try {
+                                JSONObject btn=json(m);
+                                int bCode=btn.has("code")?btn.getInt("code"):btn.has("btnCode")?btn.getInt("btnCode"):btn.has("key")?btn.getInt("key"):-1;
+                                if(bCode>=0) {
+                                    int bType=btn.optInt("type",2);
+                                    listener.button(bCode,bType);
+                                }
+                            } catch(Exception ignored) {
+                                if(raw.length>=4) {
+                                    int bCode=(raw[0]&0xff)|((raw[1]&0xff)<<8);
+                                    int bType=(raw[2]&0xff)|((raw[3]&0xff)<<8);
+                                    listener.button(bCode,bType);
+                                } else if(raw.length==2) {
+                                    int bCode=(raw[0]&0xff)|((raw[1]&0xff)<<8);
+                                    listener.button(bCode,2);
+                                }
                             }
                         }
                         sendControl(s,cmd+1,m.id(),null);
@@ -239,7 +243,7 @@ final class TailingConnection implements AutoCloseable {
             .put("versionCode",BuildConfig.VERSION_CODE).put("token",0).put("pubkey",Base64.encodeToString(keys.getPublic().getEncoded(),Base64.NO_WRAP))
             .put("encryptedHUID",Base64.encodeToString(signedIdentity,Base64.NO_WRAP)).put("bluetoothName","").put("supportH264IFrame",zeeho());
         if(profile.usesNewZeehoMedia())j.put("supportFunction",128).put("mirrorRequestReconnect",true);
-        else if(zeeho())j.put("supportFunctionEx",1073741952);else j.put("supportFunction",128);
+        else if(zeeho())j.put("supportFunction",128).put("supportFunctionEx",1073741952);else j.put("supportFunction",128);
         return j.toString();
     }
     private void auxiliary(Socket s)throws Exception {
@@ -277,7 +281,13 @@ final class TailingConnection implements AutoCloseable {
                 case 96:
                     // Only the captured single-frame pull mode is implemented; no movie credits.
                     out.write(TailingProtocol.auxiliary(97,token,"{\"supportFunction\":0}".getBytes(StandardCharsets.UTF_8)));out.flush();break;
-                case 32:break; // Do not execute screen touch commands.
+                case 32:
+                    if(zeeho()) {
+                        StringBuilder hx=new StringBuilder();
+                        for(int i=0;i<Math.min(payload.length,24);i++) hx.append(String.format("%02x",payload[i]&0xff));
+                        listener.log("极核反控 0x20 ("+payload.length+"B): "+hx);
+                    }
+                    break; // Do not execute screen touch commands.
                 default:
                     out.write(TailingProtocol.auxiliary(32514,token,null));out.flush();
                     listener.log("台铃配套通道暂不支持0x"+Integer.toHexString(command));break;

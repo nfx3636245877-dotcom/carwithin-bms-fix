@@ -125,7 +125,7 @@ final class TailingConnection implements AutoCloseable {
                         sendControl(s,cmd+1,m.id(),null);
                         reply=false;
                         break;
-                    case 0x103b0:case 0x103a0:case 0x10470:case 0x104a0:case 0x10020:
+                    case 0x103b0:case 0x103a0:case 0x10430:case 0x10470:case 0x104a0:case 0x10630:case 0x10020:
                         if(!profile.usesNewZeehoMedia())throw new IOException("未支持的仪表扩展通知");
                         sendControl(s,cmd+1,m.id(),null);
                         reply=false;

@@ -42,7 +42,7 @@ enum TailingProtocol {
     static func zeehoExtensionReply(to request: Control, profile: TailingDisplayProfile) throws -> Data? {
         guard profile == .zeehoSEPlus || profile == .zeehoAE4i || profile == .zeehoAE2 || profile == .zeehoAE8 else { return nil }
         switch request.command {
-        case 0x103b0, 0x103a0, 0x10470, 0x104a0, 0x10020, 0x10350:
+        case 0x103b0, 0x103a0, 0x10430, 0x10470, 0x104a0, 0x10630, 0x10020, 0x10350:
             return try control(request.command + 1, identifier: request.identifier)
         default:
             return nil

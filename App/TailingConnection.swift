@@ -331,10 +331,10 @@ final class TailingConnection: @unchecked Sendable {
                     return text.count <= 40 ? "\(key)=\(text)" : "\(key)=<\(text.count)字符>"
                 }.joined(separator: "，")
                 log(CWL("仪表能力字段：{1}", [summary]))
-                // com.cfmoto.dashboard（如 AE8 8 寸 CFDL17）视频通道不带 8 字节全零前缀，且媒体应答与春风 PxcConnection 一致。
+                // com.cfmoto.dashboard（如 AE8 8 寸 CFDL17）媒体应答与春风 PxcConnection 一致（保留 10710 标准 8 字节头）。
                 if (object["package_name"] as? String) == "com.cfmoto.dashboard" {
-                    condition.lock(); sentH264Prefix = true; isCfmotoDashboard = true; condition.unlock()
-                    log("检测到 com.cfmoto.dashboard 固件，启用春风媒体应答与无前缀 H.264")
+                    condition.lock(); isCfmotoDashboard = true; condition.unlock()
+                    log("检测到 com.cfmoto.dashboard 固件，启用春风媒体应答（16 像素对齐）")
                 }
                 // 实验：把仪表声明的扩展能力位原样回传，部分固件凭此决定是否转发车把按键（0x10350）。
                 if isZeeho, onInput != nil, let ex = object["supportFunctionEx"] as? NSNumber {

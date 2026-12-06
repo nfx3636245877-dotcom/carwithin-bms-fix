@@ -161,9 +161,8 @@ final class TailingConnection implements AutoCloseable {
                                 String v=String.valueOf(info.opt(k));sb.append(sb.length()>0?"，":"").append(k).append('=').append(v.length()<=40?v:"<"+v.length()+"字符>");}
                             listener.log("仪表能力字段："+sb);
                             if("com.cfmoto.dashboard".equals(info.optString("package_name"))) {
-                                videoPrefixSent=true;
                                 cfmotoDashboard=true;
-                                listener.log("检测到 com.cfmoto.dashboard 固件，启用春风媒体应答与无前缀 H.264");
+                                listener.log("检测到 com.cfmoto.dashboard 固件，启用春风媒体应答（16 像素对齐）");
                             }
                             if(profile.adaptiveZeeho()&&info.has("supportFunctionEx")){
                                 JSONObject echoInfo=new JSONObject(response);echoInfo.put("supportFunctionEx",info.get("supportFunctionEx"));response=echoInfo.toString();
@@ -272,9 +271,9 @@ final class TailingConnection implements AutoCloseable {
                     if(!Arrays.equals(echoed,signedIdentity))throw new IOException("台铃媒体身份回显不匹配");
                     Cipher rsa=Cipher.getInstance("RSA/ECB/PKCS1Padding");rsa.init(Cipher.DECRYPT_MODE,keys.getPublic());
                     if(!instrumentIdentity.equals(new String(rsa.doFinal(echoed),StandardCharsets.UTF_8)))throw new IOException("台铃媒体身份校验失败");
-                    int width=profile.adaptiveZeeho()?(dimensions&65535)&~1:profile.width();
-                    int rawHeight=dimensions>>>16;
-                    int height=profile.adaptiveZeeho()?((rawHeight+1)&~1):profile.height();
+                    int rawWidth=dimensions&65535, rawHeight=dimensions>>>16;
+                    int width=profile.adaptiveZeeho()?(cfmotoDashboard?(rawWidth&~15):(rawWidth&~1)):profile.width();
+                    int height=profile.adaptiveZeeho()?(cfmotoDashboard?(rawHeight&~15):(rawHeight&~1)):profile.height();
                     if(mediaStarted.getCount()==0 && (width!=mediaWidth || height!=mediaHeight))
                         throw new IOException(brand()+"仪表在启动后更改媒体尺寸");
                     mediaWidth=width;mediaHeight=height;

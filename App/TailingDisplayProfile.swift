@@ -177,7 +177,7 @@ enum TailingDisplayProfile: Equatable, Sendable {
     var bitrateScale: Double {
         switch self {
         case .zeehoAE4i: return 6
-        case .zeehoAE8: return 2.5
+        case .zeehoAE8: return 1.5
         case .zeehoAE5i: return 1.5
         default: return 1
         }
@@ -223,8 +223,9 @@ enum TailingDisplayProfile: Equatable, Sendable {
         case .zeehoAE8:
             guard (480...2048).contains(reported.width), (272...1200).contains(reported.height),
                   reported.width >= reported.height else { return nil }
-            // com.cfmoto.dashboard（如 AE8 上报 1280×675）按偶数向上取整（675→676），与春风仪表一致。
-            return InstrumentFrameSize(width: reported.width & ~1, height: (reported.height + 1) & ~1)
+            // AE8（CF_FA85MA0172 / com.cfmoto.dashboard）上报 1280×675，按 16 像素宏块向下对齐到 1280×672，
+            // 避免非 16 对齐或超出 675 行缓冲区导致硬解黑屏。
+            return InstrumentFrameSize(width: reported.width & ~15, height: reported.height & ~15)
         }
     }
 }

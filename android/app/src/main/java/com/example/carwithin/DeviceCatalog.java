@@ -6,8 +6,12 @@ public final class DeviceCatalog {
     public static boolean ninebotCandidate(String name) {
         return name!=null && name.matches("DIRECT-9c4h[A-Za-z0-9]{4,16}");
     }
+    public static boolean ninebotFiveCandidate(String name) {
+        return ninebotCandidate(name) ||
+                (name != null && name.matches("(?i)(?:DIRECT-)?c7[A-Za-z0-9]+"));
+    }
     public static boolean zeehoCandidate(String name) {
-        return name!=null && (name.matches("ZEEHO-[A-Fa-f0-9]{6}") || name.matches("CFDL[A-Za-z0-9]{2}-[A-Fa-f0-9]{4,6}"));
+        return name!=null && name.matches("ZEEHO-[A-Fa-f0-9]{6}");
     }
     public static boolean tailingCandidate(String name) {
         return name!=null && name.matches("TL-DASH-[A-Fa-f0-9]{6}");

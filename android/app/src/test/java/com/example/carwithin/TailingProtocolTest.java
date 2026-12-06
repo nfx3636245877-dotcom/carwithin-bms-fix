@@ -52,20 +52,4 @@ public class TailingProtocolTest {
     @Test(expected=IllegalArgumentException.class) public void tailingCannotUseH264() {
         new StreamProfile(480,272,20,1500000,0,StreamProfile.Scale.FIT,StreamProfile.Codec.H264,80,StreamProfile.Transport.TAILING_TCP);
     }
-    @Test public void zeehoAe4iCandidateProfileAndExtensionReplies()throws Exception {
-        assertTrue(DeviceCatalog.zeehoCandidate("CFDL29-FB71"));
-        assertTrue(DeviceCatalog.zeehoCandidate("ZEEHO-A1B2C3"));
-        StreamProfile ae4i=StreamProfile.zeehoAe4i();
-        assertEquals(1024,ae4i.width());assertEquals(484,ae4i.height());
-        assertEquals(ae4i,StreamProfile.decode(ae4i.encode()));
-        for(int cmd:new int[]{0x103b0,0x103a0,0x10470,0x104a0,0x10020,0x10350}) {
-            TailingProtocol.Message req=new TailingProtocol.Message(cmd,0x12345678,new byte[]{1,2,3});
-            byte[] ack=TailingProtocol.zeehoExtensionReply(req);
-            assertNotNull(ack);
-            TailingProtocol.Message parsed=TailingProtocol.read(new ByteArrayInputStream(ack),true);
-            assertEquals(cmd+1,parsed.command());
-            assertEquals(0x12345678,parsed.identifier());
-            assertEquals(0,parsed.payload().length);
-        }
-    }
 }

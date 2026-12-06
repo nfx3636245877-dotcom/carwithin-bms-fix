@@ -7,9 +7,7 @@ import java.nio.charset.StandardCharsets;
 /** Independently implemented from the Android TL-DASH-V2 wire capture. */
 public final class TailingProtocol {
     private TailingProtocol() {}
-    public record Message(int command,int identifier,byte[] payload) {
-        public Message(int command,byte[] payload) { this(command,0,payload); }
-    }
+    public record Message(int command,int id,byte[] payload) {}
     public record Auxiliary(int command,int token,byte[] payload) {}
     public static Auxiliary readAuxiliary(InputStream in)throws IOException {
         ByteBuffer b=ByteBuffer.wrap(exact(in,8)).order(ByteOrder.LITTLE_ENDIAN);
@@ -26,19 +24,11 @@ public final class TailingProtocol {
     public static byte[] message(int command,String json) {
         return message(command,0,json);
     }
-    public static byte[] message(int command,int identifier,String json) {
+    static byte[] message(int command,int id,String json) {
         byte[] payload=json==null?new byte[0]:json.getBytes(StandardCharsets.UTF_8);
         int size=16+payload.length;
         return ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN).putInt(command).putInt(size)
-                .putInt(command^size).putInt(identifier).put(payload).array();
-    }
-    /** MotoPlay waits for an empty, identifier-preserving ack for these notifications. */
-    public static byte[] zeehoExtensionReply(Message request) {
-        return switch (request.command()) {
-            case 0x103b0, 0x103a0, 0x10470, 0x104a0, 0x10020, 0x10350 ->
-                message(request.command()+1,request.identifier(),null);
-            default -> null;
-        };
+                .putInt(command^size).putInt(id).put(payload).array();
     }
     public static Message read(InputStream in)throws IOException {
         return read(in,false);

@@ -159,6 +159,10 @@ final class TailingConnection implements AutoCloseable {
                             while(it.hasNext()){String k=it.next();if(k.equals("HUID")||k.equals("HUName"))continue;
                                 String v=String.valueOf(info.opt(k));sb.append(sb.length()>0?"，":"").append(k).append('=').append(v.length()<=40?v:"<"+v.length()+"字符>");}
                             listener.log("仪表能力字段："+sb);
+                            if("com.cfmoto.dashboard".equals(info.optString("package_name"))) {
+                                videoPrefixSent=true;
+                                listener.log("检测到 com.cfmoto.dashboard 固件，H.264 视频帧跳过 8 字节前缀");
+                            }
                             if(profile.adaptiveZeeho()&&info.has("supportFunctionEx")){
                                 JSONObject echoInfo=new JSONObject(response);echoInfo.put("supportFunctionEx",info.get("supportFunctionEx"));response=echoInfo.toString();
                                 listener.log("已回传仪表扩展能力位 supportFunctionEx="+info.opt("supportFunctionEx"));
@@ -267,7 +271,8 @@ final class TailingConnection implements AutoCloseable {
                     Cipher rsa=Cipher.getInstance("RSA/ECB/PKCS1Padding");rsa.init(Cipher.DECRYPT_MODE,keys.getPublic());
                     if(!instrumentIdentity.equals(new String(rsa.doFinal(echoed),StandardCharsets.UTF_8)))throw new IOException("台铃媒体身份校验失败");
                     int width=profile.adaptiveZeeho()?(dimensions&65535)&~1:profile.width();
-                    int height=profile.adaptiveZeeho()?(dimensions>>>16)&~1:profile.height();
+                    int rawHeight=dimensions>>>16;
+                    int height=profile.adaptiveZeeho()?((rawHeight+1)&~1):profile.height();
                     if(mediaStarted.getCount()==0 && (width!=mediaWidth || height!=mediaHeight))
                         throw new IOException(brand()+"仪表在启动后更改媒体尺寸");
                     mediaWidth=width;mediaHeight=height;

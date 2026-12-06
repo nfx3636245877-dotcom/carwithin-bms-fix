@@ -223,7 +223,8 @@ enum TailingDisplayProfile: Equatable, Sendable {
         case .zeehoAE8:
             guard (480...2048).contains(reported.width), (272...1200).contains(reported.height),
                   reported.width >= reported.height else { return nil }
-            return InstrumentFrameSize(width: reported.width & ~1, height: reported.height & ~1)
+            // com.cfmoto.dashboard（如 AE8 上报 1280×675）按偶数向上取整（675→676），与春风仪表一致。
+            return InstrumentFrameSize(width: reported.width & ~1, height: (reported.height + 1) & ~1)
         }
     }
 }

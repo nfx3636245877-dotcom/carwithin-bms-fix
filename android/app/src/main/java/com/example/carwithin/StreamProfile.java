@@ -75,7 +75,7 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
             if(reportedWidth==width && reportedHeight==height) return true;
             if(width==1280 && height==800)
                 return reportedWidth>=480 && reportedHeight>=272 && reportedWidth<=2048 && reportedHeight<=1200 &&
-                    reportedWidth>=reportedHeight && reportedWidth%2==0 && reportedHeight%2==0;
+                    reportedWidth>=reportedHeight;
             if(width==2048 && reportedWidth==1024 && (reportedHeight==484 || reportedHeight==480 || reportedHeight==488)) return true;
             if(height==600 && reportedWidth==1024 && (reportedHeight==488 || reportedHeight==480 || reportedHeight==484)) return true;
             return false;

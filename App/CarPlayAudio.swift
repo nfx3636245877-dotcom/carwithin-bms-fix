@@ -118,7 +118,7 @@ final class CarPlayAudio {
                 #if os(iOS)
                 let session = AVAudioSession.sharedInstance()
                 let needsDuplexCategory = microphone != nil || Self.hasSpeakerOverride
-                var options: AVAudioSession.CategoryOptions = needsDuplexCategory ? [.defaultToSpeaker] : []
+                var options: AVAudioSession.CategoryOptions = needsDuplexCategory ? [.defaultToSpeaker, .allowBluetoothA2DP, .allowBluetooth] : []
                 if BackgroundKeepAlive.holdsAudioSession { options.insert(.mixWithOthers) }
                 let category: AVAudioSession.Category = needsDuplexCategory ? .playAndRecord : .playback
                 if session.category != category || session.mode != .default || session.categoryOptions != options {
@@ -127,17 +127,28 @@ final class CarPlayAudio {
                 try session.setActive(true)
                 if session.currentRoute.outputs.contains(where: { $0.portType == .carAudio }) {
                     // In the same-device session CarAudio is our own virtual CarPlay receiver.
-                    // Feeding decoded audio back into that route leaves the physical speaker silent.
-                    if session.category != .playAndRecord {
-                        try session.setCategory(.playAndRecord, mode: .default, options: options.union(.defaultToSpeaker))
+                    // Switch to playAndRecord with Bluetooth A2DP/HFP allowed so connected headsets
+                    // take over cleanly; only fall back to the built-in speaker if still on CarAudio.
+                    let duplexOptions: AVAudioSession.CategoryOptions = options.union([.defaultToSpeaker, .allowBluetoothA2DP, .allowBluetooth])
+                    if session.category != .playAndRecord || session.categoryOptions != duplexOptions {
+                        try session.setCategory(.playAndRecord, mode: .default, options: duplexOptions)
                     }
-                    do {
-                        try session.overrideOutputAudioPort(.speaker)
-                        Self.hasSpeakerOverride = true
-                        onLog?(CWL("本机音频避开 CarPlay 路由，改用 iPhone 扬声器"))
-                    } catch {
-                        Self.deactivateSessionIfIdle()
-                        throw error
+                    let hasExternalHeadset = session.currentRoute.outputs.contains {
+                        $0.portType == .bluetoothA2DP || $0.portType == .bluetoothHFP || $0.portType == .bluetoothLE || $0.portType == .headphones
+                    }
+                    if hasExternalHeadset {
+                        try? session.overrideOutputAudioPort(.none)
+                        Self.hasSpeakerOverride = false
+                        onLog?(CWL("本机音频避开 CarPlay 路由，已交由蓝牙/耳机输出"))
+                    } else if session.currentRoute.outputs.contains(where: { $0.portType == .carAudio }) {
+                        do {
+                            try session.overrideOutputAudioPort(.speaker)
+                            Self.hasSpeakerOverride = true
+                            onLog?(CWL("本机音频避开 CarPlay 路由，改用 iPhone 扬声器"))
+                        } catch {
+                            Self.deactivateSessionIfIdle()
+                            throw error
+                        }
                     }
                 }
                 #endif

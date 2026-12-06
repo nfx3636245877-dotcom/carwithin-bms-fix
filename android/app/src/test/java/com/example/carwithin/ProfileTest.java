@@ -64,9 +64,10 @@ public class ProfileTest {
         StreamProfile ae5i=StreamProfile.zeehoAe5i();
         assertEquals(ae4i,StreamProfile.decode(ae4i.encode()));
         assertTrue(ae4i.acceptsMediaSize(2048,968));
+        assertTrue(ae4i.acceptsMediaSize(1024,484));
         assertFalse(ae4i.acceptsMediaSize(1024,600));
         assertTrue(ae5i.acceptsMediaSize(1024,600));
-        assertFalse(ae5i.acceptsMediaSize(1024,488));
+        assertTrue(ae5i.acceptsMediaSize(1024,488));
         assertTrue(StreamProfile.zeeho62().acceptsMediaSize(1024,488));
     }
 

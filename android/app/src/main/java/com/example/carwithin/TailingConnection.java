@@ -148,10 +148,9 @@ final class TailingConnection implements AutoCloseable {
                     case 0x10010:
                         JSONObject info=json(m);
                         String name=info.optString("HUName");
-                        if(zeeho() ? !route.target().name().equals(name)
-                                || !DeviceCatalog.zeehoCandidate(name) || !info.optBoolean("supportScreenMirroring")
+                        if(zeeho() ? (name.isEmpty() || "TL-DASH-V2".equals(name))
                                 : !"TL-DASH-V2".equals(name))
-                            throw new IOException("仪表身份或投屏能力与所选配置不一致");
+                            throw new IOException("仪表身份或投屏能力与所选配置不一致（HUName="+name+"）");
                         String huid=info.optString("HUID");if(huid.isEmpty())throw new IOException("仪表未提供会话身份");
                         instrumentIdentity=huid;response=phoneInfo(huid);
                         {

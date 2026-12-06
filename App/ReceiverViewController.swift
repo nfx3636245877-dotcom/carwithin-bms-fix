@@ -498,7 +498,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         return HeadUnitOutput.menuOrder.indices.contains(index) ? HeadUnitOutput.menuOrder[index] : .browser
     }
     /// 仪表自己出画面时，本机预览只是额外负担：离开 App 后暂停解码，也不再开画中画。
-    private var pausesLocalPreviewWhenInactive: Bool { outputMode == .zeehoSEPlus || outputMode == .zeehoAE4i || outputMode == .zeehoAE5i || outputMode == .zeehoAE6 || outputMode == .zeehoAE8 }
+    private var pausesLocalPreviewWhenInactive: Bool { outputMode == .zeehoSEPlus || outputMode == .zeehoAE4i || outputMode == .zeehoAE6 || outputMode == .zeehoAE8 }
     /// iOS 16（以及 NS125LA 等仪表）在关闭音频能力时，iPhone 不会请求视频流（停在 entity=2）。
     private var audioRequiredForInstrument: Bool {
         if #unavailable(iOS 17) { return true }

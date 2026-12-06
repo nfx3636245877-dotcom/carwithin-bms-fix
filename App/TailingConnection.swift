@@ -314,7 +314,7 @@ final class TailingConnection: @unchecked Sendable {
                 condition.lock(); let identity = self.identity; condition.unlock()
                 guard let identity else { throw TailingError.closed }
                 let signature = try identity.sign(huid)
-                payload = try TailingProtocol.json([
+                var reply: [String: Any] = [
                     "pxcVersion": "1.0.2", "phoneUUID": identity.phoneID,
                     "phoneBrand": "iPhone", "phoneModel": phone.model,
                     "phoneOsVersion": phone.systemVersion, "phoneOs": "iOS",
@@ -322,7 +322,20 @@ final class TailingConnection: @unchecked Sendable {
                     "pubkey": try identity.publicKey().base64EncodedString(),
                     "encryptedHUID": signature.base64EncodedString(), "bluetoothName": "",
                     "supportH264IFrame": isZeeho, "supportFunction": 128, "mirrorRequestReconnect": true
-                ])
+                ]
+                // 诊断：记录仪表上报的全部能力字段（跳过身份串与长文本），用于确认车把按键是否取决于能力位。
+                let summary = object.keys.sorted().compactMap { key -> String? in
+                    guard key != "HUID", key != "HUName" else { return nil }
+                    let text = "\(object[key] ?? "")"
+                    return text.count <= 40 ? "\(key)=\(text)" : "\(key)=<\(text.count)字符>"
+                }.joined(separator: "，")
+                log(CWL("仪表能力字段：{1}", [summary]))
+                // 实验：把仪表声明的扩展能力位原样回传，部分固件凭此决定是否转发车把按键（0x10350）。
+                if isZeeho, onInput != nil, let ex = object["supportFunctionEx"] as? NSNumber {
+                    reply["supportFunctionEx"] = ex
+                    log(CWL("已回传仪表扩展能力位 supportFunctionEx={1}", [ex.stringValue]))
+                }
+                payload = try TailingProtocol.json(reply)
                 try replyControl(socket, request, payload: payload)
                 condition.lock()
                 self.huid = huid; signedHUID = signature; condition.broadcast()

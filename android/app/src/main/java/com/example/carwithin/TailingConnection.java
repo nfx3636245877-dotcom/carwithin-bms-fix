@@ -142,7 +142,19 @@ final class TailingConnection implements AutoCloseable {
                                 : !"TL-DASH-V2".equals(name))
                             throw new IOException("仪表身份或投屏能力与所选配置不一致");
                         String huid=info.optString("HUID");if(huid.isEmpty())throw new IOException("仪表未提供会话身份");
-                        instrumentIdentity=huid;response=phoneInfo(huid);identified.countDown();listener.log(brand()+"能力已核对："+name);break;
+                        instrumentIdentity=huid;response=phoneInfo(huid);
+                        {
+                            StringBuilder sb=new StringBuilder();
+                            java.util.Iterator<String> it=info.keys();
+                            while(it.hasNext()){String k=it.next();if(k.equals("HUID")||k.equals("HUName"))continue;
+                                String v=String.valueOf(info.opt(k));sb.append(sb.length()>0?"，":"").append(k).append('=').append(v.length()<=40?v:"<"+v.length()+"字符>");}
+                            listener.log("仪表能力字段："+sb);
+                            if(profile.adaptiveZeeho()&&info.has("supportFunctionEx")){
+                                JSONObject echoInfo=new JSONObject(response);echoInfo.put("supportFunctionEx",info.get("supportFunctionEx"));response=echoInfo.toString();
+                                listener.log("已回传仪表扩展能力位 supportFunctionEx="+info.opt("supportFunctionEx"));
+                            }
+                        }
+                        identified.countDown();listener.log(brand()+"能力已核对："+name);break;
                     case 0x10450:
                         long time=System.currentTimeMillis();response=new JSONObject().put("time",time).put("currentTime",time+TimeZone.getDefault().getOffset(time)).put("currentTimeZone",TimeZone.getDefault().getID()).toString();break;
                     case 0x80000010:reply=false;break;

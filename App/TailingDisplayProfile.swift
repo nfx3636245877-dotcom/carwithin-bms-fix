@@ -117,6 +117,8 @@ enum TailingDisplayProfile: Equatable, Sendable {
     /// 极核 AE5i Pro 6.2 寸仪表：多数实车上报 1024×488（6.2 寸宽屏，按 1024×480 一比一输出满屏零缩放），
     /// 也兼容上报 1024×600 的仪表版本。
     case zeehoAE5i
+    /// 极核 AE8 S+ / MAX 8 寸触控仪表（1280×800，自适应实车上报尺寸）。
+    case zeehoAE8
 
     var isZeeho: Bool { self != .tailing43 }
 
@@ -128,6 +130,7 @@ enum TailingDisplayProfile: Equatable, Sendable {
         case .zeehoSEPlus: return InstrumentFrameSize(width: 800, height: 480)
         // 按面板像素向 CarPlay 请求画面，缩放时才能一比一，不白白放大 2 倍。
         case .zeehoAE4i: return InstrumentFrameSize(width: 2048, height: 968)
+        case .zeehoAE8: return InstrumentFrameSize(width: 1280, height: 800)
         }
     }
 
@@ -136,6 +139,7 @@ enum TailingDisplayProfile: Equatable, Sendable {
     var bitrateScale: Double {
         switch self {
         case .zeehoAE4i: return 6
+        case .zeehoAE8: return 2.5
         case .zeehoAE5i: return 1.5
         default: return 1
         }
@@ -178,6 +182,10 @@ enum TailingDisplayProfile: Equatable, Sendable {
                 return InstrumentFrameSize(width: 1024, height: 480)
             }
             return reported
+        case .zeehoAE8:
+            guard (480...2048).contains(reported.width), (272...1200).contains(reported.height),
+                  reported.width >= reported.height else { return nil }
+            return InstrumentFrameSize(width: reported.width & ~1, height: reported.height & ~1)
         }
     }
 }

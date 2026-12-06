@@ -86,9 +86,10 @@ jobs:
 
           > 原仓库地址：https://github.com/xmz28/CarWithin （原作者：@xmz28）
 
-          ### 本版亮点（`v2.1.5-bms-fix`）
-          1. **修复 iOS 16 出画后声音被锁死在手机扬声器、无法切蓝牙耳机的问题**：在 `CarPlayAudio` 的 `.playAndRecord` 音频会话中补全 `.allowBluetoothA2DP` 与 `.allowBluetooth`，检测到已连接蓝牙耳机/头盔耳机时不再强制 `overrideOutputAudioPort(.speaker)`。
-          2. **完整保留 2.1.4 全部特性**：极核全系车把按键联动 CarPlay、iOS 16 全模式出画、AE5i Pro 1024×480 满屏低延迟、AE2 Pro / AE4i Pro+ 扩展确认（`0x10350`）、蚂蚁 BMS 蓝牙增强与 `1.0.10` 新功能。
+          ### 本版亮点（`v2.1.6-bms-fix`）
+          1. **iOS 16 蓝牙耳机自动解除扬声器锁**：监听 `AVAudioSession.routeChangeNotification`，连接或切换至蓝牙/头盔耳机时自动释放 `overrideOutputAudioPort(.speaker)`。
+          2. **电岭（DL-BMS）计量器诊断增强**：在「DL 回复长度无效 / 校验失败」日志中打印前 32 字节原始十六进制帧，便于快速适配电岭计量器协议。
+          3. **完整保留 2.1.5 全部特性**：极核全系车把按键联动 CarPlay、iOS 16 全模式出画、AE5i Pro 1024×480 满屏低延迟、AE2 Pro / AE4i Pro+ 扩展确认、蚂蚁 BMS 蓝牙增强与 `1.0.10` 新功能。
           2. **极核 AE4i Pro+ 6.2 寸防 10 秒断连补全**：在 `1.0.10` 的 `0x103b0` 基础上补全 **`0x10350` → `0x10351`** 扩展确认，解决按车把/仪表上报后 10 秒「仪表会话已关闭」的问题。
           3. **蚂蚁（ANT）BMS 蓝牙深度优化（含刷屏修复）**：
              - 修复取消 `.connecting` 连接时的 `disconnecting` 永久死锁（3 秒超时保护）；

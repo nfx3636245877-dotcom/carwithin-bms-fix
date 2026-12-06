@@ -79,6 +79,25 @@ final class CarPlayAudio {
     private static var playingStreams = 0
     #if os(iOS)
     private static var hasSpeakerOverride = false
+    private static var routeChangeObserver: NSObjectProtocol?
+    private static func installRouteObserverIfNeeded() {
+        guard routeChangeObserver == nil else { return }
+        routeChangeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
+        ) { _ in
+            renderQueue.async {
+                guard hasSpeakerOverride else { return }
+                let session = AVAudioSession.sharedInstance()
+                let hasHeadset = session.currentRoute.outputs.contains {
+                    $0.portType == .bluetoothA2DP || $0.portType == .bluetoothHFP || $0.portType == .bluetoothLE || $0.portType == .headphones
+                }
+                if hasHeadset {
+                    hasSpeakerOverride = false
+                    try? session.overrideOutputAudioPort(.none)
+                }
+            }
+        }
+    }
     #endif
     var onLog: ((String) -> Void)?
     var onBrowserAudio: ((AVAudioPCMBuffer, UInt64) -> Void)?
@@ -144,6 +163,7 @@ final class CarPlayAudio {
                         do {
                             try session.overrideOutputAudioPort(.speaker)
                             Self.hasSpeakerOverride = true
+                            Self.installRouteObserverIfNeeded()
                             onLog?(CWL("本机音频避开 CarPlay 路由，改用 iPhone 扬声器"))
                         } catch {
                             Self.deactivateSessionIfIdle()

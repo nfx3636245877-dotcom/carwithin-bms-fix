@@ -140,7 +140,8 @@ final class BMSDLSession {
         guard plain.count >= 13 else { return nil }
         let length = 15 + BMSBytes(plain).le16(11)
         guard length <= Self.maximumFrameBytes else {
-            buffer.removeAll(); error = "DL 回复长度无效"; return nil
+            let hex = plain.prefix(32).map { String(format: "%02x", $0) }.joined(separator: " ")
+            buffer.removeAll(); error = "DL 回复长度无效（len=\(length)，enc=\(encrypted)，前32字节=\(hex)）"; return nil
         }
         let wireLength = encrypted ? (length + 15) / 16 * 16 : length
         guard plain.count >= wireLength else { return nil }
@@ -148,7 +149,8 @@ final class BMSDLSession {
         buffer.removeFirst(wireLength)
         guard BMSBytes(frame).le16(length - 2) == Int(frame.dropLast(2).reduce(UInt16(0)) { $0 &+ UInt16($1) }),
               !encrypted || plain[length..<wireLength].allSatisfy({ $0 == 0 }) else {
-            error = "DL 回复校验失败"; return nil
+            let hex = frame.prefix(32).map { String(format: "%02x", $0) }.joined(separator: " ")
+            error = "DL 回复校验失败（len=\(length)，enc=\(encrypted)，前32字节=\(hex)）"; return nil
         }
         return frame
     }

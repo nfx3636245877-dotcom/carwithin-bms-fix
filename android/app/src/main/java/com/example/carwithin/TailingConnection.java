@@ -136,7 +136,7 @@ final class TailingConnection implements AutoCloseable {
                         sendControl(s,cmd+1,m.id(),null);
                         reply=false;
                         break;
-                    case 0x103b0:case 0x103a0:case 0x10430:case 0x10470:case 0x104a0:case 0x10630:case 0x10020:
+                    case 0x103b0:case 0x103a0:case 0x10430:case 0x10470:case 0x104a0:case 0x10630:case 0x10750:case 0x10020:
                         if(!profile.usesNewZeehoMedia())throw new IOException("未支持的仪表扩展通知");
                         sendControl(s,cmd+1,m.id(),null);
                         reply=false;
@@ -172,7 +172,12 @@ final class TailingConnection implements AutoCloseable {
                     default:
                         if(!profile.usesNewZeehoMedia())
                             throw new IOException("未支持的 "+brand()+" 协商命令 0x"+Integer.toHexString(cmd));
-                        listener.log("极核未处理控制通知 0x"+Integer.toHexString(cmd));
+                        if(cmd>=0x10000 && cmd<=0x1ffff && (cmd&0xf)==0) {
+                            sendControl(s,cmd+1,m.id(),null);
+                            listener.log("极核扩展通知 0x"+Integer.toHexString(cmd)+" 已自动回复确认");
+                        } else {
+                            listener.log("极核未处理控制通知 0x"+Integer.toHexString(cmd));
+                        }
                         reply=false;
                 }
                 if(reply)sendControl(s,cmd+1,profile.usesNewZeehoMedia()?m.id():0,response);

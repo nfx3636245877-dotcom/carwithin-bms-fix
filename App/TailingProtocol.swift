@@ -42,9 +42,15 @@ enum TailingProtocol {
     static func zeehoExtensionReply(to request: Control, profile: TailingDisplayProfile) throws -> Data? {
         guard profile == .zeehoSEPlus || profile == .zeehoAE4i || profile == .zeehoAE2 || profile == .zeehoAE8 else { return nil }
         switch request.command {
-        case 0x103b0, 0x103a0, 0x10430, 0x10470, 0x104a0, 0x10630, 0x10020, 0x10350:
+        case 0x103b0, 0x103a0, 0x10430, 0x10470, 0x104a0, 0x10630, 0x10750, 0x10020, 0x10350:
             return try control(request.command + 1, identifier: request.identifier)
         default:
+            // AE8 固件（如 CFDL17.x）会连续发送多项 0x1xxx0 扩展通知，逐个等待 cmd+1 确认。
+            if profile == .zeehoAE8,
+               (0x10000...0x1ffff).contains(request.command),
+               (request.command & 0xf) == 0 {
+                return try control(request.command + 1, identifier: request.identifier)
+            }
             return nil
         }
     }

@@ -169,8 +169,7 @@ final class ZeehoOutput {
                     if attempt == 1 {
                         currentConnection = lock.withLock { connection }
                     } else {
-                        let liveIP = ReceiverConfiguration.wifiIPv4Address() ?? localAddress
-                        let next = TailingConnection(localIP: liveIP, targetIP: targetAddress,
+                        let next = TailingConnection(localIP: localAddress, targetIP: targetAddress,
                             profile: profile, phone: phone, qianjiang: qianjiang, onInput: onInput, log: onLog)
                         lock.withLock { connection = next }
                         currentConnection = next
@@ -243,13 +242,13 @@ final class ZeehoOutput {
                             report("极核正在自动重连…")
                         }
                     }
-                    currentConnection.close(notifyDashboard: !active)
+                    currentConnection.close()
                     if !active { break }
                     for _ in 0..<10 where active {
                         Thread.sleep(forTimeInterval: 0.2)
                     }
                 }
-                lock.withLock { connection }.close(notifyDashboard: true)
+                lock.withLock { connection }.close()
                 queue.async { [self] in close() }
             }
         }
@@ -262,7 +261,7 @@ final class ZeehoOutput {
                 return connection
             }
             relayCondition.lock(); relayCondition.broadcast(); relayCondition.unlock()
-            current.close(notifyDashboard: true)
+            current.close()
         }
 
         func append(_ data: Data, keyframe: Bool) {

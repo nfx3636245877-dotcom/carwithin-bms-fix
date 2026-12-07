@@ -194,11 +194,14 @@ final class TailingConnection: @unchecked Sendable {
     }
 
     private func terminalError(or fallback: Error) -> Error {
-        do { try checkHealth() } catch { return error }
-        return fallback
+        condition.lock()
+        let existing = failure
+        if existing == nil { failure = fallback }
+        condition.unlock()
+        return existing ?? fallback
     }
 
-    func close(notifyDashboard: Bool = true) {
+    func close() {
         condition.lock()
         if closed {
             while !closeComplete { condition.wait() }
@@ -208,7 +211,7 @@ final class TailingConnection: @unchecked Sendable {
         closed = true
         let sockets = resources
         let pendingTimers = timers
-        let reverse = (notifyDashboard && failure == nil) ? reverseControl : nil
+        let reverse = failure == nil ? reverseControl : nil
         resources.removeAll(); timers.removeAll()
         condition.broadcast()
         condition.unlock()

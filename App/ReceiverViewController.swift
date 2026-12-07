@@ -239,6 +239,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let cfmotoAddressField = UITextField()
     private let instrumentAutoStartSwitch = UISwitch()
     private let connectionAutoStartSwitch = UISwitch()
+    private let backgroundResidency = BackgroundResidency()
+    private let backgroundResidencySwitch = UISwitch()
+    private let connectionResidencySwitch = UISwitch()
     private var instrumentAutoStartTimer: Timer?
     private var instrumentAutoStartProbing = false
     private var instrumentAutoStartSuppressed: String?
@@ -531,7 +534,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     /// Local frames were dropped in the background; the display needs a new keyframe on return.
     private var skippedLocalVideo = false
     /// The session survives backgrounding through PiP or the silent keep-alive audio.
-    private var canRunInBackground: Bool { keepAlive.isRunning || pictureInPicture.canKeepSessionInBackground }
+    private var canRunInBackground: Bool { keepAlive.isRunning || pictureInPicture.canKeepSessionInBackground || backgroundResidency.isActive }
     private let fullscreenButton = UIButton(type: .system)
     private let videoActions = UIStackView()
     private let passwordStatus = StatusLabel()
@@ -1323,7 +1326,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
         #endif
         wifiPathMonitor.pathUpdateHandler = { [weak self] _ in
-            DispatchQueue.main.async { self?.refreshNetworkAddresses() }
+            DispatchQueue.main.async {
+                self?.refreshNetworkAddresses()
+                if self?.backgroundResidency.isActive == true {
+                    self?.probeInstrumentAutoStart()
+                }
+            }
         }
         wifiPathMonitor.start(queue: DispatchQueue(label: "CarWithin.wifiPath"))
         loadIdentity()
@@ -2547,10 +2555,23 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         instrumentAutoStartSuppressed = nil
         ensureInstrumentAutoStartTimer()
     }
+    @objc private func backgroundResidencyChanged(_ sender: UISwitch) {
+        let enabled = sender.isOn
+        backgroundResidencySwitch.setOn(enabled, animated: false)
+        connectionResidencySwitch.setOn(enabled, animated: false)
+        UserDefaults.standard.set(enabled, forKey: "backgroundResidencyEnabled")
+        if enabled, !instrumentAutoStartSwitch.isOn {
+            instrumentAutoStartSwitch.setOn(true, animated: false)
+            connectionAutoStartSwitch.setOn(true, animated: false)
+            UserDefaults.standard.set(true, forKey: "experimentalInstrumentAutoStart")
+        }
+        backgroundResidency.setEnabled(enabled)
+        ensureInstrumentAutoStartTimer()
+    }
     private func ensureInstrumentAutoStartTimer() {
-        let allowBackgroundReconnect = running && keepAliveSwitch.isOn && outputMode.zeehoProfile != nil
+        let allowBackground = backgroundResidency.isActive || (running && keepAliveSwitch.isOn && outputMode.zeehoProfile != nil)
         guard instrumentAutoStartSwitch.isOn,
-              UIApplication.shared.applicationState == .active || allowBackgroundReconnect else {
+              UIApplication.shared.applicationState == .active || allowBackground else {
             instrumentAutoStartTimer?.invalidate(); instrumentAutoStartTimer = nil
             return
         }
@@ -2566,10 +2587,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let isActive = UIApplication.shared.applicationState == .active
         let needsZeehoReconnect = running && outputMode.zeehoProfile != nil &&
             ((zeehoStatus.text ?? "").contains("失败") || (zeehoStatus.text ?? "").contains("超时"))
+        let canTriggerInBackground = backgroundResidency.isActive || (needsZeehoReconnect && keepAliveSwitch.isOn)
         guard instrumentAutoStartSwitch.isOn, !instrumentAutoStartProbing,
               (!running || needsZeehoReconnect), !waitingForNetwork,
               modeControl.selectedSegmentIndex == 1, identity != nil,
-              (isActive && presentedViewController == nil) || (needsZeehoReconnect && keepAliveSwitch.isOn),
+              (isActive && presentedViewController == nil) || canTriggerInBackground,
               let endpoint = instrumentAutoStartEndpoint(),
               (needsZeehoReconnect || endpoint.key != instrumentAutoStartSuppressed) else { return }
         // Validate all normal start requirements before sending an experimental discovery request.
@@ -2602,10 +2624,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 let activeNow = UIApplication.shared.applicationState == .active
                 let stillNeedsReconnect = self.running && self.outputMode.zeehoProfile != nil &&
                     ((self.zeehoStatus.text ?? "").contains("失败") || (self.zeehoStatus.text ?? "").contains("超时"))
+                let allowBgNow = self.backgroundResidency.isActive || (stillNeedsReconnect && self.keepAliveSwitch.isOn)
                 guard verified, generation == self.instrumentAutoStartGeneration,
                       self.instrumentAutoStartSwitch.isOn, (!self.running || stillNeedsReconnect), !self.waitingForNetwork,
                       self.modeControl.selectedSegmentIndex == 1,
-                      (activeNow && self.presentedViewController == nil) || (stillNeedsReconnect && self.keepAliveSwitch.isOn),
+                      (activeNow && self.presentedViewController == nil) || allowBgNow,
                       let currentEndpoint = self.instrumentAutoStartEndpoint(),
                       currentEndpoint.local == endpoint.local else { return }
                 self.instrumentAutoStartSuppressed = currentEndpoint.key
@@ -2954,6 +2977,17 @@ extension ReceiverViewController {
             control.isOn = automaticStartEnabled
             control.addTarget(self, action: #selector(instrumentAutoStartChanged(_:)), for: .valueChanged)
         }
+        let residencyEnabled = UserDefaults.standard.bool(forKey: "backgroundResidencyEnabled")
+        for control in [backgroundResidencySwitch, connectionResidencySwitch] {
+            control.isOn = residencyEnabled
+            control.addTarget(self, action: #selector(backgroundResidencyChanged(_:)), for: .valueChanged)
+        }
+        backgroundResidency.onLog = { [weak self] message in self?.log(message) }
+        backgroundResidency.onStatusChange = { [weak self] in
+            self?.ensureInstrumentAutoStartTimer()
+            self?.reloadVisibleSettings()
+        }
+        backgroundResidency.setEnabled(residencyEnabled)
         let defaults = UserDefaults.standard
         if !defaults.bool(forKey: "didApplyLeftHandDefaultV2") {
             defaults.set(false, forKey: "rightHandDrive"); defaults.set(true, forKey: "didApplyLeftHandDefaultV2")
@@ -4696,8 +4730,11 @@ extension ReceiverViewController {
     }
 
     private func instrumentAutoStartSection(control: UISwitch) -> SettingsSection {
-        SettingsSection(CWL("仪表自动启动（实验）"), footer: CWL("默认关闭。支持春风 5/6.2 寸、极核、九号、台铃 4.3 寸及首驱 4.3 寸。加入仪表 Wi-Fi 并填好 CarPlay 网络设置后，保持 App 在前台并退出设置，收到仪表应答后自动启动。手动停止后，可重新打开开关以在同一网络重试。"), [
-            .control(CWL("检测到仪表后自动启动"), icon: ("bolt.car.fill", .systemOrange), control)
+        let residencyControl = (control === connectionAutoStartSwitch) ? connectionResidencySwitch : backgroundResidencySwitch
+        return SettingsSection(CWL("仪表自动启动（实验）"), footer: CWL("开启「后台常驻等热点」后，锁屏或揣兜里也能等仪表 Wi-Fi 自动起投（3 公里精度、移动 200 米才报一次，极省电，状态栏会常驻定位箭头）。被手动划掉 App 后则需配合系统快捷指令自动化拉起。"), [
+            .control(CWL("检测到仪表后自动启动"), icon: ("bolt.car.fill", .systemOrange), control),
+            .control(CWL("后台常驻等热点（锁屏无感）"), icon: ("location.fill", .systemBlue), residencyControl),
+            .info(CWL("常驻状态"), backgroundResidency.statusText)
         ])
     }
 

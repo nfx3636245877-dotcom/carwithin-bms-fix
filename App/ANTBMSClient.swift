@@ -74,7 +74,8 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         pendingSelection?.family ?? savedFamily ?? .ant
     }
     var freshReading: ANTBMSReading? {
-        guard let sample, sample.isFresh(at: ProcessInfo.processInfo.systemUptime) else { return nil }
+        let maxAge: TimeInterval = selectedFamily == .ant ? 12 : 8
+        guard let sample, sample.isFresh(at: ProcessInfo.processInfo.systemUptime, maximumAge: maxAge) else { return nil }
         return sample.reading
     }
     init(defaults: UserDefaults = .standard) {

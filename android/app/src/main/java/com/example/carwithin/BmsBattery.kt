@@ -212,7 +212,7 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
                 subscribeCandidateChannel(connection)
                 return
             }
-            if (SystemClock.elapsedRealtime() - lastReading >= 5000) {
+            if (SystemClock.elapsedRealtime() - lastReading >= 12000) {
                 mutable.value = mutable.value.copy(reading = null, status = (session as? JbdBmsSession)?.error ?: "等待有效电池数据")
                 overlay(null)
             }

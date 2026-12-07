@@ -85,8 +85,9 @@ public final class BMSReadOnlyProtocol {
         return bytes + [bytes.reduce(0, &+)]
     }
     func timedOut(_ now: Double) {
-        let limit: Double = (family == .ant && ant.format != nil) ? 1.5 : 3
+        let limit: Double = (family == .ant && ant.format != nil) ? 2.5 : 3
         guard let command = pending, now - sentAt >= limit,
+              !(family == .ant && now - lastFragment < 1.5 && now - sentAt < 6),
               !(family == .yanyang && !buffer.isEmpty && now - lastFragment < 3 && now - sentAt < 10) else { return }
         pending = nil; buffer.removeAll()
         if family == .ant && ant.format != nil { ant.resetBuffer() }
@@ -206,6 +207,7 @@ public final class BMSReadOnlyProtocol {
             let result = dl.append(data, now: now); error = dl.error; halted = dl.halted; return result
         }
         if family == .ant {
+            if !data.isEmpty { lastFragment = now }
             let result = ant.append(data)
             if !result.isEmpty { pending = nil; error = nil }
             return result

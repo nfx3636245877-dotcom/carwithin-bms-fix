@@ -15,6 +15,8 @@ struct ReceiverConfiguration {
     var videoCodec: VideoCodec = .h264
     var wifiChannel: UInt8 = 36
     var audioEnabled = true
+    var ios16CompatInfo = false
+    var ios16UntakeScreen = false
     var browserAudio = false
     var airPlayStreamID: UUID?
     var rightHandDrive = false

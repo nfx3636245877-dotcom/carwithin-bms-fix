@@ -2579,14 +2579,22 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         guard (1...196).contains(Int(channelField.text ?? "") ?? 36) else { return }
         instrumentAutoStartProbing = true
         let generation = instrumentAutoStartGeneration
+        let autoZeehoSubnet = isZeehoAutoStartOutput && usesAutomaticZeehoAddress
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let verified = endpoint.targets.contains {
-                if let mode = endpoint.ninebot {
-                    return NinebotOutput.verifyInstrument(localIP: endpoint.local, targetIP: $0, mode: mode)
+            let verified: Bool
+            if autoZeehoSubnet {
+                verified = TailingDiscovery.probeAutoStart(localIP: endpoint.local,
+                                                           phoneType: endpoint.phoneType,
+                                                           hello: nil) != nil
+            } else {
+                verified = endpoint.targets.contains {
+                    if let mode = endpoint.ninebot {
+                        return NinebotOutput.verifyInstrument(localIP: endpoint.local, targetIP: $0, mode: mode)
+                    }
+                    let hello = endpoint.shouqu ? (try? ShouquProtocol.hello) : nil
+                    return PxcAutoStartProbe.verify(localIP: endpoint.local, targetIP: $0,
+                                                    phoneType: endpoint.phoneType, hello: hello)
                 }
-                let hello = endpoint.shouqu ? (try? ShouquProtocol.hello) : nil
-                return PxcAutoStartProbe.verify(localIP: endpoint.local, targetIP: $0,
-                                                phoneType: endpoint.phoneType, hello: hello)
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -2598,8 +2606,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                       self.instrumentAutoStartSwitch.isOn, (!self.running || stillNeedsReconnect), !self.waitingForNetwork,
                       self.modeControl.selectedSegmentIndex == 1,
                       (activeNow && self.presentedViewController == nil) || (stillNeedsReconnect && self.keepAliveSwitch.isOn),
-                      self.instrumentAutoStartEndpoint()?.key == endpoint.key else { return }
-                self.instrumentAutoStartSuppressed = endpoint.key
+                      let currentEndpoint = self.instrumentAutoStartEndpoint(),
+                      currentEndpoint.local == endpoint.local else { return }
+                self.instrumentAutoStartSuppressed = currentEndpoint.key
                 if stillNeedsReconnect {
                     self.log("实验自动启动：检测到极核仪表重新在线，自动恢复投屏")
                     self.stop()

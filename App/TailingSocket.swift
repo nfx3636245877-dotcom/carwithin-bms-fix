@@ -49,7 +49,6 @@ final class TailingSocket: @unchecked Sendable {
         defer { release(fd) }
         var reuse: Int32 = 1
         _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
-        _ = setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &reuse, socklen_t(MemoryLayout<Int32>.size))
         try Self.bind(fd, ip: localIP, port: port)
         guard Darwin.listen(fd, 4) == 0 else { throw TailingError.system(CWL("监听 TCP{1}", [String(describing: port)]), errno) }
     }

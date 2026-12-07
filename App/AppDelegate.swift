@@ -27,14 +27,27 @@ struct StartCarPlayIntent: AppIntent {
 }
 
 @available(iOS 16.0, *)
-struct StopCarPlayIntent: AppIntent {
-    static let title: LocalizedStringResource = "停止 CarPlay 投屏"
-    static let description = IntentDescription("停止当前 CarWithin CarPlay 投屏。")
-    static let openAppWhenRun = true
+struct SilentStartCarPlayIntent: AppIntent {
+    static let title: LocalizedStringResource = "无感后台启动 CarPlay（实验）"
+    static let description = IntentDescription("不切到前台，尝试在后台静默启动或重连 CarPlay 投屏。")
+    static let openAppWhenRun = false
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        SceneDelegate.dispatchShortcutURL(URL(string: "carwithin://stop")!)
+        SceneDelegate.dispatchSilentStart()
+        return .result()
+    }
+}
+
+@available(iOS 16.0, *)
+struct StopCarPlayIntent: AppIntent {
+    static let title: LocalizedStringResource = "停止 CarPlay 投屏"
+    static let description = IntentDescription("在后台静默停止当前 CarWithin CarPlay 投屏，不打断当前界面。")
+    static let openAppWhenRun = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        SceneDelegate.dispatchSilentStop()
         return .result()
     }
 }
@@ -62,6 +75,24 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             controller.handleProjectionURL(url)
         } else {
             pendingShortcutURL = url
+        }
+    }
+
+    @MainActor
+    static func dispatchSilentStart() {
+        if let controller = sharedController {
+            controller.triggerSilentShortcutStart()
+        } else {
+            pendingShortcutURL = URL(string: "carwithin://start")
+        }
+    }
+
+    @MainActor
+    static func dispatchSilentStop() {
+        if let controller = sharedController {
+            controller.triggerSilentShortcutStop()
+        } else {
+            pendingShortcutURL = nil
         }
     }
 

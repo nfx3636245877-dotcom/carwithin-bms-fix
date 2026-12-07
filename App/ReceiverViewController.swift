@@ -587,6 +587,39 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             ?? projectionBatteryFields.contains { defaults.bool(forKey: "projectionActivityBMS." + $0.rawValue) }
     }
 
+    func triggerSilentShortcutStart() {
+        guard isViewLoaded, !waitingForNetwork else { return }
+        if running {
+            let activeZeeho = outputMode.zeehoProfile != nil && (zeehoStatus.text ?? "").contains("正在投屏")
+            if activeZeeho || outputMode.zeehoProfile == nil { return }
+            log("无感启动：检测到极核仪表未连接，后台重连仪表")
+            stop()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                guard let self, !self.running, !self.waitingForNetwork else { return }
+                self.instrumentAutoStartSuppressed = nil
+                self.modeControl.selectedSegmentIndex = 1
+                self.modeChanged()
+                self.toggleReceiver()
+                if !self.running, !self.waitingForNetwork { self.endProjectionActivity() }
+            }
+            return
+        }
+        log("无感启动：尝试在后台直接启动本机 CarPlay")
+        instrumentAutoStartSuppressed = nil
+        modeControl.selectedSegmentIndex = 1
+        modeChanged()
+        toggleReceiver()
+        if !running, !waitingForNetwork { endProjectionActivity() }
+    }
+
+    func triggerSilentShortcutStop() {
+        pendingRestartReason = nil
+        if running || waitingForNetwork {
+            log("无感停止：后台停止本机 CarPlay")
+            stop()
+        }
+    }
+
     func handleProjectionURL(_ url: URL) {
         guard url.scheme?.lowercased() == "carwithin",
               url.path.isEmpty, url.query == nil, url.fragment == nil,
@@ -2515,7 +2548,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         ensureInstrumentAutoStartTimer()
     }
     private func ensureInstrumentAutoStartTimer() {
-        guard instrumentAutoStartSwitch.isOn, UIApplication.shared.applicationState == .active else {
+        let allowBackgroundReconnect = running && keepAliveSwitch.isOn && outputMode.zeehoProfile != nil
+        guard instrumentAutoStartSwitch.isOn,
+              UIApplication.shared.applicationState == .active || allowBackgroundReconnect else {
             instrumentAutoStartTimer?.invalidate(); instrumentAutoStartTimer = nil
             return
         }
@@ -2528,12 +2563,13 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         if !outputMode.cfmoto, ReceiverConfiguration.wifiIPv4Address() == nil {
             instrumentAutoStartSuppressed = nil
         }
+        let isActive = UIApplication.shared.applicationState == .active
         let needsZeehoReconnect = running && outputMode.zeehoProfile != nil &&
             ((zeehoStatus.text ?? "").contains("失败") || (zeehoStatus.text ?? "").contains("超时"))
         guard instrumentAutoStartSwitch.isOn, !instrumentAutoStartProbing,
               (!running || needsZeehoReconnect), !waitingForNetwork,
               modeControl.selectedSegmentIndex == 1, identity != nil,
-              UIApplication.shared.applicationState == .active, presentedViewController == nil,
+              (isActive && presentedViewController == nil) || (needsZeehoReconnect && keepAliveSwitch.isOn),
               let endpoint = instrumentAutoStartEndpoint(),
               (needsZeehoReconnect || endpoint.key != instrumentAutoStartSuppressed) else { return }
         // Validate all normal start requirements before sending an experimental discovery request.
@@ -2555,12 +2591,13 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.instrumentAutoStartProbing = false
+                let activeNow = UIApplication.shared.applicationState == .active
                 let stillNeedsReconnect = self.running && self.outputMode.zeehoProfile != nil &&
                     ((self.zeehoStatus.text ?? "").contains("失败") || (self.zeehoStatus.text ?? "").contains("超时"))
                 guard verified, generation == self.instrumentAutoStartGeneration,
                       self.instrumentAutoStartSwitch.isOn, (!self.running || stillNeedsReconnect), !self.waitingForNetwork,
                       self.modeControl.selectedSegmentIndex == 1,
-                      UIApplication.shared.applicationState == .active, self.presentedViewController == nil,
+                      (activeNow && self.presentedViewController == nil) || (stillNeedsReconnect && self.keepAliveSwitch.isOn),
                       self.instrumentAutoStartEndpoint()?.key == endpoint.key else { return }
                 self.instrumentAutoStartSuppressed = endpoint.key
                 if stillNeedsReconnect {

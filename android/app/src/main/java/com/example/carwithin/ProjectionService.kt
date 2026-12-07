@@ -60,6 +60,7 @@ internal data class ProjectionState(
     val vehicleLabel: String = "",
     val zeehoResolution: String = "auto",
     val zeehoFps: Int = 0,
+    val zeehoScale: Int = 0,
     val autoStart: Boolean = false,
 )
 
@@ -125,6 +126,7 @@ class ProjectionService : Service() {
                 vehicleLabel = settings.getString("vehicle_label", "").orEmpty(),
                 zeehoResolution = settings.getString("zeeho_resolution", "auto") ?: "auto",
                 zeehoFps = settings.getInt("zeeho_fps", 0),
+                zeehoScale = settings.getInt("zeeho_scale", 0),
                 autoStart = settings.getBoolean("auto_start", false))
         }
         vehicleBle = NinebotVehicleBle(this, ::record, ::vehicleNavigationChanged)
@@ -322,6 +324,13 @@ class ProjectionService : Service() {
         settings.edit().putInt("zeeho_fps", fps).apply()
     }
 
+    internal fun selectZeehoScale(scale: Int) {
+        if (output != null) return
+        val clamped = scale.coerceIn(0, 2)
+        mutableState.update { it.copy(zeehoScale = clamped) }
+        settings.edit().putInt("zeeho_scale", clamped).apply()
+    }
+
     internal fun displayArea(model: InstrumentModel) =
         requireNotNull(model.profile).let { profile ->
             OutputDisplayArea.decode(settings.getString("output_area_${model.name}", null))
@@ -344,13 +353,6 @@ class ProjectionService : Service() {
                 val width = parts.getOrNull(0)?.toIntOrNull() ?: return@let null
                 val height = parts.getOrNull(1)?.toIntOrNull() ?: return@let null
                 browserCanvasSize(width, height)
-            }
-        } else if (state.value.model.isZeeho) {
-            state.value.model.profile?.let { preset ->
-                val dims = state.value.zeehoResolution.split("x").mapNotNull { it.toIntOrNull() }
-                val w = if (dims.size == 2) dims[0] else preset.width()
-                val h = if (dims.size == 2) dims[1] else preset.height()
-                browserCanvasSize(w, h)
             }
         } else null
         val session = CarLifeSession(state.value.fps, browserSize?.first ?: InstrumentOutput.WIDTH,
@@ -462,14 +464,19 @@ class ProjectionService : Service() {
                 preset.width(), preset.height(), settings.fps.coerceAtMost(30),
                 preset.bitrate(), 0, StreamProfile.Scale.FIT
             )
-            model.isZeeho && (settings.zeehoResolution != "auto" || settings.zeehoFps > 0) -> {
+            model.isZeeho && (settings.zeehoResolution != "auto" || settings.zeehoFps > 0 || settings.zeehoScale != 0) -> {
                 val dims = settings.zeehoResolution.split("x").mapNotNull { it.toIntOrNull() }
                 val w = if (dims.size == 2) dims[0] else preset.width()
                 val h = if (dims.size == 2) dims[1] else preset.height()
                 val fps = if (settings.zeehoFps > 0) settings.zeehoFps else preset.fps()
+                val scale = when (settings.zeehoScale) {
+                    1 -> StreamProfile.Scale.STRETCH
+                    2 -> StreamProfile.Scale.CROP
+                    else -> preset.scale()
+                }
                 val scaledBitrate = (preset.bitrate().toLong() * w * h / (preset.width().toLong() * preset.height()) * fps / preset.fps())
                     .coerceIn(2_000_000L, 12_000_000L).toInt()
-                StreamProfile(w, h, fps, scaledBitrate, 0, preset.scale(), preset.codec(), preset.jpegQuality(), preset.transport())
+                StreamProfile(w, h, fps, scaledBitrate, 0, scale, preset.codec(), preset.jpegQuality(), preset.transport())
             }
             else -> preset
         }

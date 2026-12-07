@@ -965,6 +965,7 @@ class MainActivity : ComponentActivity() {
             if (state.model.isZeeho) {
                 var pickingRes by remember { mutableStateOf(false) }
                 var pickingFps by remember { mutableStateOf(false) }
+                var pickingScale by remember { mutableStateOf(false) }
                 val resOptions = listOf(
                     "auto" to "默认（按车型）",
                     "800x480" to "800×480",
@@ -977,6 +978,7 @@ class MainActivity : ComponentActivity() {
                     "2048x968" to "2048×968",
                 )
                 val fpsOptions = listOf(0 to "默认（按车型）", 25 to "25 FPS", 30 to "30 FPS", 45 to "45 FPS", 50 to "50 FPS", 60 to "60 FPS（实验）")
+                val scaleOptions = listOf(0 to "适应（保留比例）", 1 to "满屏拉伸（无黑边）", 2 to "满屏裁剪")
                 Rule()
                 Box {
                     Setting(Icons.Outlined.Settings, Green, "极核分辨率",
@@ -1001,6 +1003,20 @@ class MainActivity : ComponentActivity() {
                             DropdownMenuItem(text = { Text(label) }, onClick = {
                                 service.selectZeehoFps(fps)
                                 pickingFps = false
+                            })
+                        }
+                    }
+                }
+                Rule()
+                Box {
+                    Setting(Icons.Outlined.Build, Blue, "画面缩放",
+                        scaleOptions.find { it.first == state.zeehoScale }?.second ?: "适应（保留比例）",
+                        enabled = !state.outputRunning) { pickingScale = true }
+                    DropdownMenu(pickingScale, onDismissRequest = { pickingScale = false }) {
+                        scaleOptions.forEach { (mode, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                                service.selectZeehoScale(mode)
+                                pickingScale = false
                             })
                         }
                     }

@@ -29,7 +29,7 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
     val isInstrument get() = profile != null
     val isZeeho get() = profile?.isZeeho() == true
     val isShouqu get() = this == SHOUQU_43 || this == SHOUQU_FIVE || this == SHOUQU_62
-    val supportsAp get() = apGateway != null || isShouqu
+    val supportsAp get() = apGateway != null || isShouqu || isZeeho
     val apGateway get() = when (profile?.transport()) {
         StreamProfile.Transport.YUNMO_TCP -> "192.168.4.1"
         StreamProfile.Transport.KOVE_450RR_TCP -> "192.168.13.1"

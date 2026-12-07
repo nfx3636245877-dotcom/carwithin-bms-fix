@@ -9,7 +9,10 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.wifi.p2p.WifiP2pDevice
 import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import java.net.Inet4Address
 import android.os.Binder
 import android.os.Handler
@@ -57,6 +60,7 @@ internal data class ProjectionState(
     val vehicleLabel: String = "",
     val zeehoResolution: String = "auto",
     val zeehoFps: Int = 0,
+    val autoStart: Boolean = false,
 )
 
 class ProjectionService : Service() {
@@ -104,6 +108,7 @@ class ProjectionService : Service() {
     private var vehicleNavigationReady = false
     private var canReconnectVehicleWifi = false
     private var pendingVehicleTarget: Target? = null
+    private var wifiCallback: ConnectivityManager.NetworkCallback? = null
     private val settings by lazy { getSharedPreferences("projection", MODE_PRIVATE) }
 
     override fun onCreate() {
@@ -119,7 +124,8 @@ class ProjectionService : Service() {
                 showAllP2pDevices = settings.getBoolean("show_all_p2p_devices", false),
                 vehicleLabel = settings.getString("vehicle_label", "").orEmpty(),
                 zeehoResolution = settings.getString("zeeho_resolution", "auto") ?: "auto",
-                zeehoFps = settings.getInt("zeeho_fps", 0))
+                zeehoFps = settings.getInt("zeeho_fps", 0),
+                autoStart = settings.getBoolean("auto_start", false))
         }
         vehicleBle = NinebotVehicleBle(this, ::record, ::vehicleNavigationChanged)
         p2p = P2pController(this, object : P2pController.Listener {
@@ -153,6 +159,27 @@ class ProjectionService : Service() {
         })
         val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(NotificationChannel(CHANNEL, "投屏会话", NotificationManager.IMPORTANCE_LOW))
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = main.post { onWifiChanged() }
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = main.post { onWifiChanged() }
+        }
+        runCatching {
+            val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
+            getSystemService(ConnectivityManager::class.java).registerNetworkCallback(request, callback)
+            wifiCallback = callback
+        }
+    }
+
+    private fun onWifiChanged() {
+        if (!autoOutput || route != null || state.value.connecting || !state.value.model.supportsAp) return
+        if (connectInstrumentAp(silent = true)) {
+            record("检测到仪表 Wi-Fi 热点，已自动开始投屏")
+        }
+    }
+
+    internal fun setAutoStart(enabled: Boolean) {
+        settings.edit().putBoolean("auto_start", enabled).apply()
+        mutableState.update { it.copy(autoStart = enabled) }
     }
 
     override fun onBind(intent: Intent): IBinder = LocalBinder()
@@ -205,37 +232,47 @@ class ProjectionService : Service() {
         mutableState.update { it.copy(connected = false, connection = "仪表未连接") }
     }
 
-    internal fun connectInstrumentAp() {
+    internal fun connectInstrumentAp(silent: Boolean = false): Boolean {
         val model = state.value.model
-        if (!model.supportsAp || route != null || state.value.connecting) return
+        if (!model.supportsAp || route != null || state.value.connecting) return false
         val address = model.apGateway
         val connectivity = getSystemService(ConnectivityManager::class.java)
+        val wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+        val ssid = runCatching { wifi.connectionInfo?.ssid }.getOrNull()?.removeSurrounding("\"")
         val candidates = connectivity.allNetworks.mapNotNull { network ->
-            if (connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) return@mapNotNull null
+            val caps = connectivity.getNetworkCapabilities(network) ?: return@mapNotNull null
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return@mapNotNull null
             val properties = connectivity.getLinkProperties(network) ?: return@mapNotNull null
             val gateway = properties.routes.firstNotNullOfOrNull { candidate ->
                 val ip = candidate.gateway as? Inet4Address
                 ip?.takeIf { candidate.isDefaultRoute && (address == null || ip.hostAddress == address) }
             } ?: return@mapNotNull null
-            if (model.isShouqu) {
-                val wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
-                val ssid = runCatching { wifi.connectionInfo.ssid }.getOrNull()?.removeSurrounding("\"")
-                if (!model.matches(ssid)) return@mapNotNull null
+            if (model.isShouqu && !model.matches(ssid)) return@mapNotNull null
+            if (model.isZeeho) {
+                val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                val ssidMatches = !ssid.isNullOrBlank() && ssid != "<unknown ssid>" && model.matches(ssid)
+                if (silent && !ssidMatches && hasInternet) return@mapNotNull null
             }
             val local = properties.linkAddresses.firstNotNullOfOrNull { it.address as? Inet4Address } ?: return@mapNotNull null
             P2pController.Route(null, properties.interfaceName.orEmpty(), local, gateway, network)
         }
-        val target = candidates.singleOrNull()
+        val target = candidates.singleOrNull() ?: candidates.firstOrNull()
         if (target == null) {
-            val hint = if (address == null) "请先加入 DIRECT-WJMT_ 仪表 Wi-Fi，并允许系统读取 Wi-Fi 名称"
-                else "请先在系统 Wi-Fi 中加入对应仪表热点（网关 $address）"
-            mutableState.update { it.copy(connection = hint) }
-            return
+            if (!silent) {
+                val hint = when {
+                    model.isZeeho -> "请先在系统 Wi-Fi 中加入极核仪表热点（如 ZEEHO-xxxx）"
+                    address == null -> "请先加入 DIRECT-WJMT_ 仪表 Wi-Fi，并允许系统读取 Wi-Fi 名称"
+                    else -> "请先在系统 Wi-Fi 中加入对应仪表热点（网关 $address）"
+                }
+                mutableState.update { it.copy(connection = hint) }
+            }
+            return false
         }
         apRoute = true
         route = target
-        mutableState.update { it.copy(connected = true, connection = "已连接仪表热点 · AP") }
+        mutableState.update { it.copy(connected = true, connection = "已连接仪表热点 · ${target.remote().hostAddress}") }
         if (autoOutput) startOutput(false)
+        return true
     }
 
     private fun vehicleTargetKey(): String? = vehicleBle.state.value.saved?.let {
@@ -356,6 +393,10 @@ class ProjectionService : Service() {
             return
         }
         val model = state.value.model
+        if (!needsVehicleNavigation && route == null && model.supportsAp && connectInstrumentAp(silent = true)) {
+            record("CarLife 自动输出 · 已自动连接仪表 Wi-Fi 热点")
+            return
+        }
         val key = model.name
         val name = settings.getString("target_name_" + key, null)
         val mac = settings.getString("target_mac_" + key, null)
@@ -657,6 +698,8 @@ class ProjectionService : Service() {
     }
 
     override fun onDestroy() {
+        wifiCallback?.let { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
+        wifiCallback = null
         batteryHistory.stop()
         stopBrowser()
         xiaoha.stop()

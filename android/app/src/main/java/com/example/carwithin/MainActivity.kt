@@ -136,13 +136,55 @@ class MainActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         floatingPreview = isInPictureInPictureMode
     }
+    private var pendingAutomationAction: String? = null
+    private var autoStartSuppressed = false
+
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            projection = (binder as ProjectionService.LocalBinder).service
+            val service = (binder as ProjectionService.LocalBinder).service
+            projection = service
+            runAutomationOrAutoStart(service)
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
             projection = null
+        }
+    }
+
+    private fun captureAutomationIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (!data.scheme.equals("carwithin", ignoreCase = true)) return
+        when (data.host?.lowercase(java.util.Locale.ROOT)) {
+            "start" -> pendingAutomationAction = "start"
+            "stop" -> pendingAutomationAction = "stop"
+        }
+    }
+
+    private fun runAutomationOrAutoStart(service: ProjectionService) {
+        val action = pendingAutomationAction
+        if (action != null) {
+            pendingAutomationAction = null
+            when (action) {
+                "start" -> {
+                    autoStartSuppressed = false
+                    if (!service.state.value.carLifeRunning) {
+                        service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission())
+                        openCarPlus(this, service)
+                    }
+                }
+                "stop" -> {
+                    autoStartSuppressed = true
+                    service.pauseOutput()
+                    service.stopCarLife()
+                }
+            }
+            return
+        }
+        if (resumed && service.state.value.autoStart && !service.state.value.carLifeRunning && !autoStartSuppressed) {
+            autoStartSuppressed = true
+            service.record("自动投屏：已自动启动本机 CarLife 与仪表输出")
+            service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission())
+            openCarPlus(this, service)
         }
     }
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -214,17 +256,27 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        captureAutomationIntent(intent)
         bound = bindService(Intent(this, ProjectionService::class.java), connection, Context.BIND_AUTO_CREATE)
         setContent { CarWithinTheme { Interface() } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureAutomationIntent(intent)
+        projection?.let(::runAutomationOrAutoStart)
     }
 
     override fun onResume() {
         super.onResume()
         resumed = true
+        projection?.let(::runAutomationOrAutoStart)
     }
 
     override fun onPause() {
         resumed = false
+        autoStartSuppressed = false
         super.onPause()
     }
 
@@ -730,8 +782,10 @@ class MainActivity : ComponentActivity() {
                 ModelSelector(service, state)
                 Button(
                     onClick = {
-                        if (state.carLifeRunning) service.stopCarLife()
-                        else {
+                        if (state.carLifeRunning) {
+                            autoStartSuppressed = true
+                            service.stopCarLife()
+                        } else {
                             service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission())
                             openCarPlus(this@MainActivity, service)
                         }
@@ -1001,6 +1055,13 @@ class MainActivity : ComponentActivity() {
         }
         Group("投屏") {
             Text(state.output, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+            Rule()
+            Setting(Icons.Outlined.PlayArrow, Orange, "打开自动投屏", "打开 CarWithin 或调用 carwithin://start 时自动启动", trailing = {
+                Switch(state.autoStart, onCheckedChange = { enabled ->
+                    autoStartSuppressed = !enabled
+                    service.setAutoStart(enabled)
+                })
+            })
             Rule()
             if (state.outputRunning) {
                 Setting(ImageVector.vectorResource(R.drawable.ic_stop_screen), Red, "停止仪表投屏") { service.pauseOutput() }

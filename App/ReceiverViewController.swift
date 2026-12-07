@@ -2528,10 +2528,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         if !outputMode.cfmoto, ReceiverConfiguration.wifiIPv4Address() == nil {
             instrumentAutoStartSuppressed = nil
         }
-        guard instrumentAutoStartSwitch.isOn, !instrumentAutoStartProbing, !running, !waitingForNetwork,
+        let needsZeehoReconnect = running && outputMode.zeehoProfile != nil &&
+            ((zeehoStatus.text ?? "").contains("失败") || (zeehoStatus.text ?? "").contains("超时"))
+        guard instrumentAutoStartSwitch.isOn, !instrumentAutoStartProbing,
+              (!running || needsZeehoReconnect), !waitingForNetwork,
               modeControl.selectedSegmentIndex == 1, identity != nil,
               UIApplication.shared.applicationState == .active, presentedViewController == nil,
-              let endpoint = instrumentAutoStartEndpoint(), endpoint.key != instrumentAutoStartSuppressed else { return }
+              let endpoint = instrumentAutoStartEndpoint(),
+              (needsZeehoReconnect || endpoint.key != instrumentAutoStartSuppressed) else { return }
         // Validate all normal start requirements before sending an experimental discovery request.
         if needsNetworkDetails {
             guard !(ssidField.text ?? "").isEmpty, openNetworkSwitch.isOn || !(passwordField.text ?? "").isEmpty else { return }
@@ -2551,14 +2555,25 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.instrumentAutoStartProbing = false
+                let stillNeedsReconnect = self.running && self.outputMode.zeehoProfile != nil &&
+                    ((self.zeehoStatus.text ?? "").contains("失败") || (self.zeehoStatus.text ?? "").contains("超时"))
                 guard verified, generation == self.instrumentAutoStartGeneration,
-                      self.instrumentAutoStartSwitch.isOn, !self.running, !self.waitingForNetwork,
+                      self.instrumentAutoStartSwitch.isOn, (!self.running || stillNeedsReconnect), !self.waitingForNetwork,
                       self.modeControl.selectedSegmentIndex == 1,
                       UIApplication.shared.applicationState == .active, self.presentedViewController == nil,
                       self.instrumentAutoStartEndpoint()?.key == endpoint.key else { return }
                 self.instrumentAutoStartSuppressed = endpoint.key
-                self.log("实验自动启动：已收到当前档位的仪表探测应答，启动本机 CarPlay")
-                self.toggleReceiver()
+                if stillNeedsReconnect {
+                    self.log("实验自动启动：检测到极核仪表重新在线，自动恢复投屏")
+                    self.stop()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                        guard let self, !self.running, !self.waitingForNetwork else { return }
+                        self.toggleReceiver()
+                    }
+                } else {
+                    self.log("实验自动启动：已收到当前档位的仪表探测应答，启动本机 CarPlay")
+                    self.toggleReceiver()
+                }
             }
         }
     }

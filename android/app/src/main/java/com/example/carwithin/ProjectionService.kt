@@ -160,8 +160,8 @@ class ProjectionService : Service() {
         val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(NotificationChannel(CHANNEL, "投屏会话", NotificationManager.IMPORTANCE_LOW))
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = main.post { onWifiChanged() }
-            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = main.post { onWifiChanged() }
+            override fun onAvailable(network: Network) { main.post { onWifiChanged() } }
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) { main.post { onWifiChanged() } }
         }
         runCatching {
             val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()

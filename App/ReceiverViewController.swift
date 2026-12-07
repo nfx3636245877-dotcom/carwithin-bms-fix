@@ -606,7 +606,22 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         pendingProjectionCommand = nil
         switch command {
         case .start:
-            guard !running, !waitingForNetwork else { return }
+            if waitingForNetwork { return }
+            if running {
+                let activeZeeho = outputMode.zeehoProfile != nil && (zeehoStatus.text ?? "").contains("正在投屏")
+                if activeZeeho || outputMode.zeehoProfile == nil { return }
+                stop()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    guard let self, !self.running, !self.waitingForNetwork else { return }
+                    if self.presentedViewController != nil { self.dismiss(animated: false) }
+                    self.instrumentAutoStartSuppressed = nil
+                    self.modeControl.selectedSegmentIndex = 1
+                    self.modeChanged()
+                    self.toggleReceiver()
+                    if !self.running, !self.waitingForNetwork { self.endProjectionActivity() }
+                }
+                return
+            }
             if presentedViewController != nil { dismiss(animated: false) }
             instrumentAutoStartSuppressed = nil
             modeControl.selectedSegmentIndex = 1

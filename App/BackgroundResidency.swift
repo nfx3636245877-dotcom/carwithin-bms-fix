@@ -14,8 +14,9 @@ final class BackgroundResidency: NSObject, CLLocationManagerDelegate {
     override init() {
         super.init()
         manager.delegate = self
+        manager.activityType = .other
         manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
-        manager.distanceFilter = 200
+        manager.distanceFilter = 500
         manager.pausesLocationUpdatesAutomatically = false
     }
 
@@ -59,12 +60,14 @@ final class BackgroundResidency: NSObject, CLLocationManagerDelegate {
     }
 
     private func stopUpdating(status: String) {
-        if isActive {
-            manager.stopUpdatingLocation()
-            #if !targetEnvironment(macCatalyst)
-            manager.allowsBackgroundLocationUpdates = false
-            #endif
-            isActive = false
+        let wasActive = isActive
+        manager.stopUpdatingLocation()
+        #if !targetEnvironment(macCatalyst)
+        manager.allowsBackgroundLocationUpdates = false
+        manager.showsBackgroundLocationIndicator = false
+        #endif
+        isActive = false
+        if wasActive {
             onLog?("后台常驻已关闭")
         }
         statusText = status

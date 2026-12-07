@@ -245,6 +245,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var instrumentAutoStartTimer: Timer?
     private var instrumentAutoStartProbing = false
     private var instrumentAutoStartSuppressed: String?
+    private var instrumentAutoStartFailedLocalIP: String?
+    private var instrumentAutoStartFailedAttempts = 0
     private var instrumentAutoStartGeneration = UUID()
 
     /// 春风 5 寸 / 6.2 寸共用地址与端口，只有画面规格不同。
@@ -2597,6 +2599,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         UserDefaults.standard.set(enabled, forKey: "experimentalInstrumentAutoStart")
         instrumentAutoStartGeneration = UUID()
         instrumentAutoStartSuppressed = nil
+        instrumentAutoStartFailedLocalIP = nil
+        instrumentAutoStartFailedAttempts = 0
         ensureInstrumentAutoStartTimer()
     }
     @objc private func backgroundResidencyChanged(_ sender: UISwitch) {
@@ -2609,6 +2613,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             connectionAutoStartSwitch.setOn(true, animated: false)
             UserDefaults.standard.set(true, forKey: "experimentalInstrumentAutoStart")
         }
+        instrumentAutoStartFailedLocalIP = nil
+        instrumentAutoStartFailedAttempts = 0
         backgroundResidency.setEnabled(enabled)
         ensureInstrumentAutoStartTimer()
     }
@@ -2620,13 +2626,19 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             return
         }
         guard instrumentAutoStartTimer == nil else { return }
-        instrumentAutoStartTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+        instrumentAutoStartTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             self?.probeInstrumentAutoStart()
         }
     }
     private func probeInstrumentAutoStart() {
-        if !outputMode.cfmoto, ReceiverConfiguration.wifiIPv4Address() == nil {
-            instrumentAutoStartSuppressed = nil
+        let currentWiFiIP = ReceiverConfiguration.wifiIPv4Address()
+        if currentWiFiIP == nil {
+            if !outputMode.cfmoto { instrumentAutoStartSuppressed = nil }
+            instrumentAutoStartFailedLocalIP = nil
+            instrumentAutoStartFailedAttempts = 0
+        } else if currentWiFiIP != instrumentAutoStartFailedLocalIP {
+            instrumentAutoStartFailedLocalIP = nil
+            instrumentAutoStartFailedAttempts = 0
         }
         let isActive = UIApplication.shared.applicationState == .active
         let needsZeehoReconnect = running && outputMode.zeehoProfile != nil &&
@@ -2638,6 +2650,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
               (isActive && presentedViewController == nil) || canTriggerInBackground,
               let endpoint = instrumentAutoStartEndpoint(),
               (needsZeehoReconnect || endpoint.key != instrumentAutoStartSuppressed) else { return }
+        if !needsZeehoReconnect,
+           instrumentAutoStartFailedLocalIP == endpoint.local,
+           instrumentAutoStartFailedAttempts >= 3 {
+            return
+        }
         // Validate all normal start requirements before sending an experimental discovery request.
         if needsNetworkDetails {
             guard !(ssidField.text ?? "").isEmpty, openNetworkSwitch.isOn || !(passwordField.text ?? "").isEmpty else { return }
@@ -2669,7 +2686,18 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 let stillNeedsReconnect = self.running && self.outputMode.zeehoProfile != nil &&
                     ((self.zeehoStatus.text ?? "").contains("失败") || (self.zeehoStatus.text ?? "").contains("超时"))
                 let allowBgNow = self.backgroundResidency.isActive || (stillNeedsReconnect && self.keepAliveSwitch.isOn)
-                guard verified, generation == self.instrumentAutoStartGeneration,
+                if !verified {
+                    if self.instrumentAutoStartFailedLocalIP == endpoint.local {
+                        self.instrumentAutoStartFailedAttempts += 1
+                    } else {
+                        self.instrumentAutoStartFailedLocalIP = endpoint.local
+                        self.instrumentAutoStartFailedAttempts = 1
+                    }
+                    return
+                }
+                self.instrumentAutoStartFailedLocalIP = nil
+                self.instrumentAutoStartFailedAttempts = 0
+                guard generation == self.instrumentAutoStartGeneration,
                       self.instrumentAutoStartSwitch.isOn, (!self.running || stillNeedsReconnect), !self.waitingForNetwork,
                       self.modeControl.selectedSegmentIndex == 1,
                       (activeNow && self.presentedViewController == nil) || allowBgNow,
@@ -2955,6 +2983,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         skippedLocalVideo = false
     }
     @objc private func foregrounded() {
+        instrumentAutoStartFailedLocalIP = nil
+        instrumentAutoStartFailedAttempts = 0
         ensureInstrumentAutoStartTimer()
         refreshNetworkAddresses()
         guard running else {
@@ -4789,7 +4819,7 @@ extension ReceiverViewController {
 
     private func instrumentAutoStartSection(control: UISwitch) -> SettingsSection {
         let residencyControl = (control === connectionAutoStartSwitch) ? connectionResidencySwitch : backgroundResidencySwitch
-        return SettingsSection(CWL("仪表自动启动（实验）"), footer: CWL("开启「后台常驻等热点」后，锁屏或揣兜里也能等仪表 Wi-Fi 自动起投（3 公里精度、移动 200 米才报一次，极省电，状态栏会常驻定位箭头）。被手动划掉 App 后则需配合系统快捷指令自动化拉起。"), [
+        return SettingsSection(CWL("仪表自动启动（实验）"), footer: CWL("开启「后台常驻等热点」后，锁屏或揣兜里也能等仪表 Wi-Fi 自动起投（状态栏会有定位图标，待机会比平时略耗电）。想完全零待机耗电，建议关闭本开关，改用系统「快捷指令 → 自动化 → 加入极核 Wi-Fi 时 → 静默启动 CarPlay」。"), [
             .control(CWL("检测到仪表后自动启动"), icon: ("bolt.car.fill", .systemOrange), control),
             .control(CWL("后台常驻等热点（锁屏无感）"), icon: ("location.fill", .systemBlue), residencyControl),
             .info(CWL("常驻状态"), backgroundResidency.statusText)

@@ -37,6 +37,7 @@ enum ZeehoResolution: Int, CaseIterable, Sendable {
     case r800x480 = 1
     case r1024x480 = 2
     case r1024x600 = 3
+    case r1280x672 = 8
     case r1280x720 = 4
     case r1280x800 = 5
     case r1600x770 = 6
@@ -48,6 +49,7 @@ enum ZeehoResolution: Int, CaseIterable, Sendable {
         case .r800x480: return "800×480"
         case .r1024x480: return "1024×480"
         case .r1024x600: return "1024×600"
+        case .r1280x672: return "1280×672"
         case .r1280x720: return "1280×720"
         case .r1280x800: return "1280×800"
         case .r1600x770: return "1600×770"
@@ -61,6 +63,7 @@ enum ZeehoResolution: Int, CaseIterable, Sendable {
         case .r800x480: return InstrumentFrameSize(width: 800, height: 480)
         case .r1024x480: return InstrumentFrameSize(width: 1024, height: 480)
         case .r1024x600: return InstrumentFrameSize(width: 1024, height: 600)
+        case .r1280x672: return InstrumentFrameSize(width: 1280, height: 672)
         case .r1280x720: return InstrumentFrameSize(width: 1280, height: 720)
         case .r1280x800: return InstrumentFrameSize(width: 1280, height: 800)
         case .r1600x770: return InstrumentFrameSize(width: 1600, height: 770)
@@ -168,7 +171,8 @@ enum TailingDisplayProfile: Equatable, Sendable {
         case .zeehoSEPlus: return InstrumentFrameSize(width: 800, height: 480)
         // 按面板像素向 CarPlay 请求画面，缩放时才能一比一，不白白放大 2 倍。
         case .zeehoAE4i: return InstrumentFrameSize(width: 2048, height: 968)
-        case .zeehoAE8: return InstrumentFrameSize(width: 1280, height: 800)
+        // AE8 实车投屏区为 1280×675，16 像素对齐输出 1280×672；源画面同步设为 1280×672 以一比一满屏无黑边。
+        case .zeehoAE8: return InstrumentFrameSize(width: 1280, height: 672)
         }
     }
 

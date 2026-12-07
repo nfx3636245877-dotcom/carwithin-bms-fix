@@ -27,6 +27,7 @@ enum TailingDiscovery {
         add(first)
         add(scanNetwork + 1)
         if scanBroadcast > scanNetwork { add(scanBroadcast - 1) }
+        if scanBroadcast > scanNetwork + 245 { add(scanNetwork + 245) }
         add(last)
         let scanFirst = hostMask == 1 ? scanNetwork : scanNetwork + 1
         let scanLast = hostMask == 1 ? scanBroadcast : scanBroadcast - 1
@@ -85,7 +86,7 @@ enum TailingDiscovery {
     static func autoStartCandidates(localIP: String) -> [String] {
         guard let mask = netmask(localIP: localIP) else { return [] }
         return Array(candidates(localIP: localIP, netmask: mask,
-                                previousIP: UserDefaults.standard.string(forKey: savedAddressKey)).prefix(2))
+                                previousIP: UserDefaults.standard.string(forKey: savedAddressKey)).prefix(4))
     }
 
     static func connect(localIP: String, port: UInt16,

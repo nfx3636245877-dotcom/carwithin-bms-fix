@@ -378,7 +378,15 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         remainingServices-=1
         if remainingServices == 0 {
             if selectedFamily == .ant {
-                links = Array(links.sorted { $0.priority < $1.priority }.prefix(24))
+                let preferBackup = selectedName.uppercased().hasPrefix("ANT@")
+                links = Array(links.sorted { a, b in
+                    if preferBackup {
+                        let aBackup = a.writer.uuid.uuidString.hasPrefix("FFF")
+                        let bBackup = b.writer.uuid.uuidString.hasPrefix("FFF")
+                        if aBackup != bBackup { return aBackup }
+                    }
+                    return a.priority < b.priority
+                }.prefix(24))
             }
             nextChannel()
         }
@@ -472,7 +480,11 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             }
         }
         if let channelAt {
-            let firstTimeout=selectedFamily == .yanyang ? 30.0:selectedFamily == .jbd ? 25.0:12.0
+            let firstTimeout: Double
+            if selectedFamily == .yanyang { firstTimeout = 30.0 }
+            else if selectedFamily == .jbd { firstTimeout = 25.0 }
+            else if selectedFamily == .ant, links.count > 1 { firstTimeout = 5.0 }
+            else { firstTimeout = 12.0 }
             let steadyTimeout=selectedFamily == .ant ? 20.0:12.0
             if now-(lastValidAt ?? channelAt)>(lastValidAt == nil ? firstTimeout:steadyTimeout){
                 if let error=parser.error{onLog?(error)}

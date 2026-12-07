@@ -25,6 +25,21 @@ internal enum class ReadOnlyBms(val title: String, val request: ByteArray) {
     val isMeter get() = this in listOf(LANBAO, LUXING, DL)
 
     fun channels(): List<Triple<String, String, String>> = when (this) {
+        ANT -> listOf(
+            Triple("ffe0", "ffe1", "ffe1"),
+            Triple("ffe0", "fff1", "fff2"),
+            Triple("ffe0", "fff3", "fff4"),
+            Triple("ffe0", "fff5", "fff6"),
+            Triple("ffe0", "fff2", "fff2"),
+            Triple("ffe0", "fff4", "fff4"),
+            Triple("ffe0", "fff6", "fff6"),
+            Triple("ffe2", "ffe3", "ffe3"),
+            Triple("ffe4", "ffe5", "ffe5"),
+            Triple("ffe0", "ffe2", "ffe3"),
+            Triple("ffe0", "ffe3", "ffe2"),
+            Triple("ffe0", "ffe4", "ffe5"),
+            Triple("ffe0", "ffe5", "ffe4"),
+        )
         JBD -> listOf(Triple("ff00", "ff02", "ff01"), Triple("ffe0", "ffe1", "ffe1"))
         LANBAO, LUXING -> listOf(Triple("ffe0", "ffe2", "ffe1"))
         DL -> listOf(Triple("ffe0", "ffe1", "ffe2"))
@@ -151,6 +166,9 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
     private var protocol: ReadOnlyBms? = null
     private var write: BluetoothGattCharacteristic? = null
     private var notify: BluetoothGattCharacteristic? = null
+    private var candidateChannels: List<Pair<BluetoothGattCharacteristic, BluetoothGattCharacteristic>> = emptyList()
+    private var candidateIndex = 0
+    private var channelStartedAt = 0L
     private var session: BmsReadSession? = null
     private val prefs = context.getSharedPreferences("bms_devices", Context.MODE_PRIVATE)
     var lanbaoCode: String
@@ -187,6 +205,12 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
                     target.value = request
                     connection.writeCharacteristic(target)
                 }
+            }
+            if (lastReading == 0L && candidateChannels.size > 1 && channelStartedAt > 0L &&
+                SystemClock.elapsedRealtime() - channelStartedAt >= 5000L && candidateIndex + 1 < candidateChannels.size) {
+                candidateIndex += 1
+                subscribeCandidateChannel(connection)
+                return
             }
             if (SystemClock.elapsedRealtime() - lastReading >= 5000) {
                 mutable.value = mutable.value.copy(reading = null, status = (session as? JbdBmsSession)?.error ?: "等待有效电池数据")
@@ -288,37 +312,41 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
             main.post {
                 if (link !== gatt) return@post
                 if (status != BluetoothGatt.GATT_SUCCESS) { disconnect("服务发现失败"); return@post }
-                val channel = protocol?.channels()?.firstNotNullOfOrNull { (service, tx, rx) ->
-                    val group = link.getService(uuid(service)) ?: return@firstNotNullOfOrNull null
-                    val sender = group.getCharacteristic(uuid(tx)) ?: return@firstNotNullOfOrNull null
-                    val receiver = group.getCharacteristic(uuid(rx)) ?: return@firstNotNullOfOrNull null
+                val discovered = protocol?.channels().orEmpty().mapNotNull { (service, tx, rx) ->
+                    val group = link.getService(uuid(service)) ?: return@mapNotNull null
+                    val sender = group.getCharacteristic(uuid(tx)) ?: return@mapNotNull null
+                    val receiver = group.getCharacteristic(uuid(rx)) ?: return@mapNotNull null
                     if (sender.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) == 0 ||
                         receiver.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE) == 0)
-                        return@firstNotNullOfOrNull null
+                        return@mapNotNull null
                     sender to receiver
-                }
-                val tx = channel?.first
-                val rx = channel?.second
-                val cccd = rx?.getDescriptor(uuid("2902"))
-                if (tx == null || rx == null || cccd == null || !link.setCharacteristicNotification(rx, true)) {
+                }.distinctBy { (tx, rx) -> "${tx.uuid}:${rx.uuid}" }
+                val preferBackup = protocol == ReadOnlyBms.ANT &&
+                    mutable.value.connected.orEmpty().uppercase(java.util.Locale.ROOT).startsWith("ANT@")
+                candidateChannels = if (preferBackup) {
+                    val backup = discovered.filter { it.first.uuid.toString().startsWith("0000fff", ignoreCase = true) }
+                    val rest = discovered.filterNot { it.first.uuid.toString().startsWith("0000fff", ignoreCase = true) }
+                    backup + rest
+                } else discovered
+                candidateIndex = 0
+                if (candidateChannels.isEmpty()) {
                     disconnect("未找到对应的只读电池通道")
                     return@post
                 }
-                write = tx
-                notify = rx
-                val flags = if (rx.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0)
-                    BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
-                val sent = if (android.os.Build.VERSION.SDK_INT >= 33) link.writeDescriptor(cccd, flags) == BluetoothStatusCodes.SUCCESS
-                else { cccd.value = flags; link.writeDescriptor(cccd) }
-                if (!sent) disconnect("无法订阅电池数据")
+                subscribeCandidateChannel(link)
             }
         }
         override fun onDescriptorWrite(link: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             main.post {
                 if (link !== gatt) return@post
-                if (status != BluetoothGatt.GATT_SUCCESS) disconnect("订阅电池数据失败")
-                else {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    if (candidateIndex + 1 < candidateChannels.size) {
+                        candidateIndex += 1
+                        subscribeCandidateChannel(link)
+                    } else disconnect("订阅电池数据失败")
+                } else {
                     main.removeCallbacks(timeout)
+                    channelStartedAt = SystemClock.elapsedRealtime()
                     mutable.value = mutable.value.copy(status = "等待读数")
                     poll.run()
                 }
@@ -390,6 +418,39 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
         overlay(reading)
     }
 
+    private fun subscribeCandidateChannel(link: BluetoothGatt) {
+        main.removeCallbacks(poll)
+        if (candidateIndex !in candidateChannels.indices) {
+            disconnect("所有候选通道均未收到有效电池数据")
+            return
+        }
+        val (tx, rx) = candidateChannels[candidateIndex]
+        notify?.let { prev -> if (prev !== rx) runCatching { link.setCharacteristicNotification(prev, false) } }
+        val cccd = rx.getDescriptor(uuid("2902"))
+        if (cccd == null || !link.setCharacteristicNotification(rx, true)) {
+            if (candidateIndex + 1 < candidateChannels.size) {
+                candidateIndex += 1
+                subscribeCandidateChannel(link)
+            } else disconnect("未找到对应的只读电池通道")
+            return
+        }
+        write = tx
+        notify = rx
+        buffer = ByteArray(0)
+        channelStartedAt = SystemClock.elapsedRealtime()
+        mutable.value = mutable.value.copy(status = "订阅通道 ${candidateIndex + 1}/${candidateChannels.size}")
+        val flags = if (rx.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0)
+            BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+        val sent = if (android.os.Build.VERSION.SDK_INT >= 33) link.writeDescriptor(cccd, flags) == BluetoothStatusCodes.SUCCESS
+        else { cccd.value = flags; link.writeDescriptor(cccd) }
+        if (!sent) {
+            if (candidateIndex + 1 < candidateChannels.size) {
+                candidateIndex += 1
+                subscribeCandidateChannel(link)
+            } else disconnect("无法订阅电池数据")
+        }
+    }
+
     fun disconnect(message: String = "") {
         main.removeCallbacks(timeout)
         main.removeCallbacks(poll)
@@ -399,6 +460,9 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
         if (write != null) overlay(null)
         write = null
         notify = null
+        candidateChannels = emptyList()
+        candidateIndex = 0
+        channelStartedAt = 0L
         session?.close()
         session = null
         protocol = null

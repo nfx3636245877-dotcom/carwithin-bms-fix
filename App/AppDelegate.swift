@@ -12,6 +12,32 @@ struct OpenCarWithinIntent: AppIntent {
         .result()
     }
 }
+
+@available(iOS 16.0, *)
+struct StartCarPlayIntent: AppIntent {
+    static let title: LocalizedStringResource = "开始 CarPlay 投屏"
+    static let description = IntentDescription("打开 CarWithin 并立即启动本机 CarPlay 投屏，可用于快捷指令自动化。")
+    static let openAppWhenRun = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        SceneDelegate.dispatchShortcutURL(URL(string: "carwithin://start")!)
+        return .result()
+    }
+}
+
+@available(iOS 16.0, *)
+struct StopCarPlayIntent: AppIntent {
+    static let title: LocalizedStringResource = "停止 CarPlay 投屏"
+    static let description = IntentDescription("停止当前 CarWithin CarPlay 投屏。")
+    static let openAppWhenRun = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        SceneDelegate.dispatchShortcutURL(URL(string: "carwithin://stop")!)
+        return .result()
+    }
+}
 #endif
 
 @main
@@ -27,12 +53,24 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private weak var receiverController: ReceiverViewController?
+    private static weak var sharedController: ReceiverViewController?
+    private static var pendingShortcutURL: URL?
+
+    @MainActor
+    static func dispatchShortcutURL(_ url: URL) {
+        if let controller = sharedController {
+            controller.handleProjectionURL(url)
+        } else {
+            pendingShortcutURL = url
+        }
+    }
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
         let controller = ReceiverViewController()
         receiverController = controller
+        Self.sharedController = controller
         let navigation = UINavigationController(rootViewController: controller)
         let appearance = UINavigationBarAppearance()
         appearance.configureWithDefaultBackground()
@@ -43,7 +81,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = navigation
         window.makeKeyAndVisible()
         self.window = window
-        if let url = connectionOptions.urlContexts.first?.url { controller.handleProjectionURL(url) }
+        let initialURL = connectionOptions.urlContexts.first?.url ?? Self.pendingShortcutURL
+        Self.pendingShortcutURL = nil
+        if let url = initialURL { controller.handleProjectionURL(url) }
     }
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {

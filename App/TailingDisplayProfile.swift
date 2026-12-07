@@ -155,10 +155,12 @@ enum TailingDisplayProfile: Equatable, Sendable {
     /// 2026 款极核 AE4i Pro+ 这类新一代 6.2 寸仪表：面板像素 2048×968
     /// （1024×484 的 2 倍），媒体配置阶段就上报这个尺寸。
     case zeehoAE4i
-    /// 极核 AE5i Pro 6.2 寸仪表：多数实车上报 1024×488（6.2 寸宽屏，按 1024×480 一比一输出满屏零缩放），
+    /// 极核 AE5i/AE5i Pro 6.2 寸仪表：多数实车上报 1024×488（6.2 寸宽屏，按 1024×480 一比一输出满屏零缩放），
     /// 也兼容上报 1024×600 的仪表版本。
     case zeehoAE5i
-    /// 极核 AE8 S+ / MAX 8 寸触控仪表（1280×800，自适应实车上报尺寸）。
+    /// 极核 AE3 / AE3i 5 寸仪表：媒体协商上报 1600×770，按该尺寸原样编码。
+    case zeehoAE3
+    /// 极核 AE8 S+ / MAX 8 寸触控仪表（1280×672 满屏，自适应实车上报尺寸）。
     case zeehoAE8
 
     var isZeeho: Bool { self != .tailing43 }
@@ -171,8 +173,17 @@ enum TailingDisplayProfile: Equatable, Sendable {
         case .zeehoSEPlus: return InstrumentFrameSize(width: 800, height: 480)
         // 按面板像素向 CarPlay 请求画面，缩放时才能一比一，不白白放大 2 倍。
         case .zeehoAE4i: return InstrumentFrameSize(width: 2048, height: 968)
+        case .zeehoAE3: return InstrumentFrameSize(width: 1600, height: 770)
         // AE8 实车投屏区为 1280×675，16 像素对齐输出 1280×672；源画面同步设为 1280×672 以一比一满屏无黑边。
         case .zeehoAE8: return InstrumentFrameSize(width: 1280, height: 672)
+        }
+    }
+
+    /// 仪表典型协商面板尺寸；默认与 `preferredSize` 一致。
+    var panelSize: InstrumentFrameSize {
+        switch self {
+        case .zeehoAE5i: return InstrumentFrameSize(width: 1024, height: 600)
+        default: return preferredSize
         }
     }
 
@@ -181,6 +192,7 @@ enum TailingDisplayProfile: Equatable, Sendable {
     var bitrateScale: Double {
         switch self {
         case .zeehoAE4i: return 6
+        case .zeehoAE3: return 2.5
         case .zeehoAE8: return 1.5
         case .zeehoAE5i: return 1.5
         default: return 1
@@ -188,7 +200,7 @@ enum TailingDisplayProfile: Equatable, Sendable {
     }
 
     /// 2 倍屏上的文字边缘对量化很敏感，编码时优先画质而不是编码速度。
-    var prioritizesEncodingQuality: Bool { self == .zeehoAE4i }
+    var prioritizesEncodingQuality: Bool { self == .zeehoAE4i || self == .zeehoAE3 }
 
     func outputSize(for reported: InstrumentFrameSize) -> InstrumentFrameSize? {
         switch self {
@@ -207,9 +219,9 @@ enum TailingDisplayProfile: Equatable, Sendable {
                   reported.width >= reported.height, reported.width.isMultiple(of: 2),
                   reported.height.isMultiple(of: 2) else { return nil }
             return reported
-        case .zeehoAE4i:
+        case .zeehoAE4i, .zeehoAE3:
             // 仪表上报的多半就是它自己解码缓冲区的尺寸：2048×968 是 1024×484 面板的
-            // 2 倍上报。按上报尺寸原样编码。
+            // 2 倍上报，AE3/AE3i 上报 1600×770。按上报尺寸原样编码。
             guard (1024...2048).contains(reported.width), (480...1080).contains(reported.height),
                   reported.width >= reported.height, reported.width.isMultiple(of: 2),
                   reported.height.isMultiple(of: 2) else { return nil }

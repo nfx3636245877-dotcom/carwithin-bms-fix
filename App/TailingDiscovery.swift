@@ -92,43 +92,56 @@ enum TailingDiscovery {
     static func connect(localIP: String, port: UInt16,
                         track: @escaping (TailingSocket) throws -> TailingSocket,
                         check: @escaping () throws -> Void) throws -> (address: String, socket: TailingSocket) {
-        guard let mask = netmask(localIP: localIP) else {
-            throw TailingError.protocolFailure("无法读取当前 Wi-Fi 子网，请连接仪表 Wi-Fi，或关闭自动查找并填写仪表 IP")
-        }
-        let addresses = candidates(localIP: localIP, netmask: mask,
-                                   previousIP: UserDefaults.standard.string(forKey: savedAddressKey))
-        // Unicast TCP avoids relying on a multicast entitlement for discovery.
-        for start in stride(from: 0, to: addresses.count, by: 16) {
+        let deadline = Date().timeIntervalSinceReferenceDate + 12.0
+        var attempt = 0
+        while true {
             try check()
-            let results = Connections()
-            let group = DispatchGroup()
-            for address in addresses[start..<min(start + 16, addresses.count)] {
-                group.enter()
-                DispatchQueue.global(qos: .userInitiated).async {
-                    defer { group.leave() }
-                    var socket: TailingSocket?
-                    do {
-                        try check()
-                        let next = try track(TailingSocket.create())
-                        socket = next
-                        try next.connect(localIP: localIP, remoteIP: address, port: port, timeout: 0.4)
-                        try check()
-                        results.add(address: address, socket: next)
-                    } catch { socket?.close() }
+            attempt += 1
+            if let mask = netmask(localIP: localIP) {
+                let addresses = candidates(localIP: localIP, netmask: mask,
+                                           previousIP: UserDefaults.standard.string(forKey: savedAddressKey))
+                // First pass scans the full subnet; retry passes re-check priority hosts quickly,
+                // then full subnet again if the dashboard came online after Wi-Fi association.
+                let batchList = (attempt == 1 || attempt % 3 == 0) ? addresses : Array(addresses.prefix(16))
+                // Unicast TCP avoids relying on a multicast entitlement for discovery.
+                for start in stride(from: 0, to: batchList.count, by: 16) {
+                    try check()
+                    let results = Connections()
+                    let group = DispatchGroup()
+                    for address in batchList[start..<min(start + 16, batchList.count)] {
+                        group.enter()
+                        DispatchQueue.global(qos: .userInitiated).async {
+                            defer { group.leave() }
+                            var socket: TailingSocket?
+                            do {
+                                try check()
+                                let next = try track(TailingSocket.create())
+                                socket = next
+                                try next.connect(localIP: localIP, remoteIP: address, port: port, timeout: 0.4)
+                                try check()
+                                results.add(address: address, socket: next)
+                            } catch { socket?.close() }
+                        }
+                    }
+                    group.wait()
+                    let connected = results.take()
+                    do { try check() }
+                    catch { connected.forEach { $0.socket.close() }; throw error }
+                    for address in batchList[start..<min(start + 16, batchList.count)] {
+                        if let selected = connected.first(where: { $0.address == address }) {
+                            connected.filter { $0.address != address }.forEach { $0.socket.close() }
+                            return selected
+                        }
+                    }
                 }
+            } else if Date().timeIntervalSinceReferenceDate >= deadline {
+                throw TailingError.protocolFailure("无法读取当前 Wi-Fi 子网，请连接仪表 Wi-Fi，或关闭自动查找并填写仪表 IP")
             }
-            group.wait()
-            let connected = results.take()
-            do { try check() }
-            catch { connected.forEach { $0.socket.close() }; throw error }
-            for address in addresses[start..<min(start + 16, addresses.count)] {
-                if let selected = connected.first(where: { $0.address == address }) {
-                    connected.filter { $0.address != address }.forEach { $0.socket.close() }
-                    return selected
-                }
+            if Date().timeIntervalSinceReferenceDate >= deadline {
+                throw TailingError.timeout("自动查找未发现仪表，请确认已连接仪表 Wi-Fi 并开启 MotoPlay 投屏，或关闭自动查找后填写仪表 IP")
             }
+            Thread.sleep(forTimeInterval: 0.7)
         }
-        throw TailingError.timeout("自动查找未发现仪表，请确认已连接仪表 Wi-Fi 并开启 MotoPlay 投屏，或关闭自动查找后填写仪表 IP")
     }
 
     private final class Connections: @unchecked Sendable {

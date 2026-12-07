@@ -345,6 +345,13 @@ class ProjectionService : Service() {
                 val height = parts.getOrNull(1)?.toIntOrNull() ?: return@let null
                 browserCanvasSize(width, height)
             }
+        } else if (state.value.model.isZeeho) {
+            state.value.model.profile?.let { preset ->
+                val dims = state.value.zeehoResolution.split("x").mapNotNull { it.toIntOrNull() }
+                val w = if (dims.size == 2) dims[0] else preset.width()
+                val h = if (dims.size == 2) dims[1] else preset.height()
+                browserCanvasSize(w, h)
+            }
         } else null
         val session = CarLifeSession(state.value.fps, browserSize?.first ?: InstrumentOutput.WIDTH,
             browserSize?.second ?: InstrumentOutput.HEIGHT,

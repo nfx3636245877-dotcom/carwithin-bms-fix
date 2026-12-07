@@ -316,7 +316,7 @@ final class TailingConnection implements AutoCloseable {
     }
     void send(byte[] jpeg)throws IOException {
         check();Socket s=video;if(s==null)throw new IOException("台铃视频通道未连接");
-        s.setSoTimeout(5000);
+        s.setSoTimeout(12000);
         TailingProtocol.Auxiliary request=TailingProtocol.readAuxiliary(s.getInputStream());
         if(request.command()!=114||request.payload().length!=0)throw new IOException("台铃逐帧请求格式不匹配");
         TailingProtocol.writeJpeg(s.getOutputStream(),jpeg);
@@ -325,7 +325,7 @@ final class TailingConnection implements AutoCloseable {
         check();
         Socket s=video;
         if(s==null)throw new IOException("极核视频通道未连接");
-        s.setSoTimeout(5000);
+        s.setSoTimeout(12000);
         if(!TailingProtocol.feedback(TailingProtocol.exact(s.getInputStream(),8)))
             throw new IOException("极核逐帧请求格式不匹配");
         OutputStream out=s.getOutputStream();

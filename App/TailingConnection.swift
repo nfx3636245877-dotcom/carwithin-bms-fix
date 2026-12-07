@@ -175,7 +175,7 @@ final class TailingConnection: @unchecked Sendable {
         let pullStarted = ProcessInfo.processInfo.systemUptime
         let request: TailingProtocol.Auxiliary
         do {
-            request = try TailingProtocol.readAuxiliary { try socket.readExactly($0, timeout: 5) }
+            request = try TailingProtocol.readAuxiliary { try socket.readExactly($0, timeout: 12) }
         } catch {
             throw terminalError(or: TailingError.channel(CWL("等待视频拉帧请求"), error))
         }
@@ -198,7 +198,7 @@ final class TailingConnection: @unchecked Sendable {
         return fallback
     }
 
-    func close() {
+    func close(notifyDashboard: Bool = true) {
         condition.lock()
         if closed {
             while !closeComplete { condition.wait() }
@@ -208,7 +208,7 @@ final class TailingConnection: @unchecked Sendable {
         closed = true
         let sockets = resources
         let pendingTimers = timers
-        let reverse = failure == nil ? reverseControl : nil
+        let reverse = (notifyDashboard && failure == nil) ? reverseControl : nil
         resources.removeAll(); timers.removeAll()
         condition.broadcast()
         condition.unlock()

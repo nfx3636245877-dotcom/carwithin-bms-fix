@@ -73,7 +73,13 @@ final class ZeehoOutput {
         private var decodeError: Error?
         private var encoded: Result<H264EncodedFrame, Error>?
 
-        private let connection: TailingConnection
+        private let localAddress: String
+        private let targetAddress: String
+        private let profile: TailingDisplayProfile
+        private let qianjiang: Bool
+        private let phone: TailingPhoneInfo
+        private let onInput: ((ZeehoInputEvent) -> Void)?
+        private var connection: TailingConnection
         private let frameRate: ZeehoFrameRate
         private let sourceSize: InstrumentFrameSize
         private let bitrate: Int
@@ -116,6 +122,12 @@ final class ZeehoOutput {
              phone: TailingPhoneInfo, onState: @escaping (String) -> Void, onLog: @escaping (String) -> Void,
              onInput: ((ZeehoInputEvent) -> Void)?, requestKeyframe: @escaping () -> Void) {
             self.queue = queue
+            self.localAddress = localAddress
+            self.targetAddress = targetAddress
+            self.profile = profile
+            self.qianjiang = qianjiang
+            self.phone = phone
+            self.onInput = onInput
             self.frameRate = frameRate
             self.sourceSize = sourceSize
             self.bitrate = bitrate
@@ -150,68 +162,94 @@ final class ZeehoOutput {
         func start() {
             report(CWL("正在连接极核仪表…"))
             DispatchQueue.global(qos: .userInitiated).async { [self] in
-                do {
-                    let size = try connection.start()
-                    guard active else { return }
-                    report("仪表已连接 · \(size)，等待 CarPlay 画面…")
-                    if isRelaying, sourceSize != size {
-                        lock.withLock { usesRelay = false }
-                        onLog("直传尺寸 \(sourceSize) 与仪表 \(size) 不同，本次改用兼容转码")
+                var attempt = 0
+                while active {
+                    attempt += 1
+                    let currentConnection: TailingConnection
+                    if attempt == 1 {
+                        currentConnection = lock.withLock { connection }
+                    } else {
+                        let liveIP = ReceiverConfiguration.wifiIPv4Address() ?? localAddress
+                        let next = TailingConnection(localIP: liveIP, targetIP: targetAddress,
+                            profile: profile, phone: phone, qianjiang: qianjiang, onInput: onInput, log: onLog)
+                        lock.withLock { connection = next }
+                        currentConnection = next
+                        queue.sync {
+                            encoder?.invalidate(); encoder = nil
+                            sentPicture = false
+                            loggedSource = false
+                        }
                         requestKeyframe()
                     }
-                    if isRelaying {
-                        onLog("极核使用 H.264 原码流直传，不执行手机端解码、缩放或编码；仪表兼容性需实测")
-                        try runRelay(size: size)
-                    }
-                    if active {
-                        onLog("极核使用兼容转码，CarPlay 源画面 \(sourceSize)，仪表输出 \(size)")
-                        var first = true
-                        var nextFrame = ProcessInfo.processInfo.systemUptime
-                        while active {
-                            var shouldStop = false
-                            try autoreleasepool {
-                                try connection.checkHealth()
-                                let ready = queue.sync { latest != nil }
-                                if !ready { Thread.sleep(forTimeInterval: 0.05); return }
-                                let remaining = nextFrame - ProcessInfo.processInfo.systemUptime
-                                if remaining > 0 { Thread.sleep(forTimeInterval: min(remaining, 0.04)); return }
-                                try connection.waitForH264Request()
-                                nextFrame = ProcessInfo.processInfo.systemUptime + 1.0 / Double(frameRate.rawValue)
-                                guard active else { shouldStop = true; return }
-                                let result = queue.sync { () -> H264EncodedFrame? in
-                                    guard active, let image = latest else { return nil }
-                                    return encode(image, size: size, at: ProcessInfo.processInfo.systemUptime, forceKeyframe: first)
-                                }
-                                guard let result else {
-                                    // Preserve the pending pull request until an encodable frame is available.
-                                    var recovered: H264EncodedFrame?
-                                    for _ in 0..<20 where active && recovered == nil {
-                                        Thread.sleep(forTimeInterval: 0.05)
-                                        recovered = queue.sync {
-                                            guard let image = latest else { return nil }
-                                            return encode(image, size: size, at: ProcessInfo.processInfo.systemUptime, forceKeyframe: true)
-                                        }
+                    do {
+                        let size = try currentConnection.start()
+                        guard active else { break }
+                        attempt = 1
+                        report("仪表已连接 · \(size)，等待 CarPlay 画面…")
+                        if isRelaying, sourceSize != size {
+                            lock.withLock { usesRelay = false }
+                            onLog("直传尺寸 \(sourceSize) 与仪表 \(size) 不同，本次改用兼容转码")
+                            requestKeyframe()
+                        }
+                        if isRelaying {
+                            onLog("极核使用 H.264 原码流直传，不执行手机端解码、缩放或编码；仪表兼容性需实测")
+                            try runRelay(size: size, connection: currentConnection)
+                        }
+                        if active {
+                            onLog("极核使用兼容转码，CarPlay 源画面 \(sourceSize)，仪表输出 \(size)")
+                            var first = true
+                            var nextFrame = ProcessInfo.processInfo.systemUptime
+                            while active {
+                                var shouldStop = false
+                                try autoreleasepool {
+                                    try currentConnection.checkHealth()
+                                    let ready = queue.sync { latest != nil }
+                                    if !ready { Thread.sleep(forTimeInterval: 0.05); return }
+                                    let remaining = nextFrame - ProcessInfo.processInfo.systemUptime
+                                    if remaining > 0 { Thread.sleep(forTimeInterval: min(remaining, 0.04)); return }
+                                    try currentConnection.waitForH264Request()
+                                    nextFrame = ProcessInfo.processInfo.systemUptime + 1.0 / Double(frameRate.rawValue)
+                                    guard active else { shouldStop = true; return }
+                                    let result = queue.sync { () -> H264EncodedFrame? in
+                                        guard active, let image = latest else { return nil }
+                                        return encode(image, size: size, at: ProcessInfo.processInfo.systemUptime, forceKeyframe: first)
                                     }
-                                    guard let recovered else { throw TailingError.timeout(CWL("等待 H.264 编码画面")) }
-                                    try connection.sendH264(recovered.data)
+                                    guard let result else {
+                                        // Preserve the pending pull request until an encodable frame is available.
+                                        var recovered: H264EncodedFrame?
+                                        for _ in 0..<20 where active && recovered == nil {
+                                            Thread.sleep(forTimeInterval: 0.05)
+                                            recovered = queue.sync {
+                                                guard let image = latest else { return nil }
+                                                return encode(image, size: size, at: ProcessInfo.processInfo.systemUptime, forceKeyframe: true)
+                                            }
+                                        }
+                                        guard let recovered else { throw TailingError.timeout(CWL("等待 H.264 编码画面")) }
+                                        try currentConnection.sendH264(recovered.data)
+                                        first = false
+                                        reportFrameSent(size: size)
+                                        return
+                                    }
+                                    try currentConnection.sendH264(result.data)
                                     first = false
                                     reportFrameSent(size: size)
-                                    return
                                 }
-                                try connection.sendH264(result.data)
-                                first = false
-                                reportFrameSent(size: size)
+                                if shouldStop { break }
                             }
-                            if shouldStop { break }
+                        }
+                    } catch {
+                        if active {
+                            onLog("极核连接中断（\(error.localizedDescription)），2 秒后自动重连…")
+                            report("极核正在自动重连…")
                         }
                     }
-                } catch {
-                    if active {
-                        onLog(CWL("极核输出失败：{1}", [String(describing: error.localizedDescription)]))
-                        report(CWL("极核连接失败：{1}", [String(describing: error.localizedDescription)]))
+                    currentConnection.close(notifyDashboard: !active)
+                    if !active { break }
+                    for _ in 0..<10 where active {
+                        Thread.sleep(forTimeInterval: 0.2)
                     }
                 }
-                connection.close()
+                lock.withLock { connection }.close(notifyDashboard: true)
                 queue.async { [self] in close() }
             }
         }
@@ -219,9 +257,12 @@ final class ZeehoOutput {
         private var active: Bool { lock.withLock { !cancelled } }
 
         func cancel() {
-            lock.withLock { cancelled = true }
+            let current = lock.withLock { () -> TailingConnection in
+                cancelled = true
+                return connection
+            }
             relayCondition.lock(); relayCondition.broadcast(); relayCondition.unlock()
-            connection.close()
+            current.close(notifyDashboard: true)
         }
 
         func append(_ data: Data, keyframe: Bool) {
@@ -314,10 +355,10 @@ final class ZeehoOutput {
             return relayBuffer.pop()
         }
 
-        private func runRelay(size: InstrumentFrameSize) throws {
+        private func runRelay(size: InstrumentFrameSize, connection currentConnection: TailingConnection) throws {
             var lastPicture = ProcessInfo.processInfo.systemUptime
             while active && isRelaying {
-                try connection.checkHealth()
+                try currentConnection.checkHealth()
                 guard let frame = try nextRelayFrame() else {
                     guard active, isRelaying else { break }
                     requestRelayKeyframe()
@@ -328,9 +369,9 @@ final class ZeehoOutput {
                 }
                 guard active else { break }
                 let pullStarted = ProcessInfo.processInfo.systemUptime
-                try connection.waitForH264Request()
+                try currentConnection.waitForH264Request()
                 let writeStarted = ProcessInfo.processInfo.systemUptime
-                try connection.sendH264(frame)
+                try currentConnection.sendH264(frame)
                 let now = ProcessInfo.processInfo.systemUptime
                 relayPullTime += writeStarted - pullStarted
                 relayWriteTime += now - writeStarted

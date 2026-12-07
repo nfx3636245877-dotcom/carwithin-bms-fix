@@ -499,10 +499,23 @@ class ProjectionService : Service() {
             onFinished = { reason ->
                 main.post {
                     if (output === session) {
-                        stopOutput(reason ?: failed ?: "仪表投屏会话已结束")
-                        if (needsVehicleNavigation) {
-                            autoOutput = false
-                            endVehicleNavigation()
+                        val detail = reason ?: failed ?: "仪表投屏会话已结束"
+                        val shouldReconnect = model.isZeeho && autoOutput && !testPattern && source != null && route != null
+                        if (shouldReconnect) {
+                            record("极核连接中断（$detail），2 秒后自动重连…")
+                            stopOutput("极核正在自动重连…")
+                            main.postDelayed({
+                                if (autoOutput && source != null && output == null) {
+                                    if (route != null) startOutput(false)
+                                    else if (state.value.model.supportsAp) connectInstrumentAp(silent = true)
+                                }
+                            }, 2_000)
+                        } else {
+                            stopOutput(detail)
+                            if (needsVehicleNavigation) {
+                                autoOutput = false
+                                endVehicleNavigation()
+                            }
                         }
                     }
                 }

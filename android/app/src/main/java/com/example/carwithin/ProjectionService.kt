@@ -641,24 +641,28 @@ class ProjectionService : Service() {
         return session.link.touch(action, (x * width).toInt(), (y * height).toInt())
     }
 
-    /** 将极核车把按键（0x10350 ECBtnCode）映射为 CarLife 硬件按键。仅响应单击(2)/长按(4)。 */
+    /** 将极核车把按键（0x10350 ECBtnCode）映射为 CarLife 硬件按键。响应单击(2)/双击(3)/长按(4)。 */
     private fun handleZeehoButton(code: Int, type: Int) {
-        if (type != 2 && type != 4) return
-        val carLifeKey = when (code) {
-            0x1103 -> 21 // MOVE_LEFT
-            0x1104 -> 22 // MOVE_RIGHT
-            0x1105 -> 23 // MOVE_UP
-            0x1106 -> 24 // MOVE_DOWN
-            0x1107 -> 20 // OK
-            0x2010 -> 1  // HOME
-            0x2012 -> 14 // BACK
-            0x1030 -> 33 // VR_START (语音助手)
-            0x1040 -> 31 // MEDIA_START
-            0x1041 -> 16 // SEEK_ADD (下一曲)
-            0x1042 -> 15 // SEEK_SUB (上一曲)
-            0x1050 -> 17 // VOLUME_UP
-            0x1051 -> 18 // VOLUME_DOWN
-            0x1300 -> 2  // PHONE_CALL
+        if (type != 2 && type != 3 && type != 4) return
+        val carLifeKey = when {
+            code == 0x1107 && type == 3 -> 1  // OK 双击 -> HOME
+            code == 0x1107 && type == 4 -> 33 // OK 长按 -> VR_START (语音助手)
+            code == 0x2012 && type == 4 -> 1  // BACK 长按 -> HOME
+            type != 2 -> return
+            code == 0x1103 -> 21 // MOVE_LEFT
+            code == 0x1104 -> 22 // MOVE_RIGHT
+            code == 0x1105 -> 23 // MOVE_UP
+            code == 0x1106 -> 24 // MOVE_DOWN
+            code == 0x1107 -> 20 // OK
+            code == 0x2010 -> 1  // HOME
+            code == 0x2012 -> 14 // BACK
+            code == 0x1030 || code == 0x1010 -> 33 // VR_START (语音助手)
+            code == 0x1040 -> 31 // MEDIA_START
+            code == 0x1041 -> 16 // SEEK_ADD (下一曲)
+            code == 0x1042 -> 15 // SEEK_SUB (上一曲)
+            code == 0x1050 -> 17 // VOLUME_UP
+            code == 0x1051 -> 18 // VOLUME_DOWN
+            code == 0x1300 -> 2  // PHONE_CALL
             else -> return
         }
         if (source?.link?.hardKey(carLifeKey) == true) {

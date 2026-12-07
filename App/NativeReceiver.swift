@@ -486,13 +486,35 @@ final class NativeReceiver {
             }
             let control: CarPlayControl
             switch (code, type) {
-            case (ZeehoButtonCode.dpadUp, ZeehoKeyEventType.click): control = .knobPrevious
-            case (ZeehoButtonCode.dpadDown, ZeehoKeyEventType.click): control = .knobNext
+            case (ZeehoButtonCode.dpadUp, ZeehoKeyEventType.click),
+                 (ZeehoButtonCode.dpadLeft, ZeehoKeyEventType.click):
+                control = .knobPrevious
+            case (ZeehoButtonCode.dpadDown, ZeehoKeyEventType.click),
+                 (ZeehoButtonCode.dpadRight, ZeehoKeyEventType.click):
+                control = .knobNext
             case (ZeehoButtonCode.dpadCenter, ZeehoKeyEventType.click) where !self.zeehoConfirmHeld:
                 control = .select
+            case (ZeehoButtonCode.dpadCenter, ZeehoKeyEventType.doubleClick):
+                control = .home
             case (ZeehoButtonCode.dpadCenter, ZeehoKeyEventType.longPress) where !self.zeehoConfirmHeld:
                 self.zeehoConfirmHeld = true
                 control = .siri
+            case (ZeehoButtonCode.back, ZeehoKeyEventType.click):
+                control = .back
+            case (ZeehoButtonCode.back, ZeehoKeyEventType.longPress),
+                 (ZeehoButtonCode.home, ZeehoKeyEventType.click):
+                control = .home
+            case (ZeehoButtonCode.voiceAssistant, ZeehoKeyEventType.click),
+                 (ZeehoButtonCode.talkie, ZeehoKeyEventType.click):
+                control = .siri
+            case (ZeehoButtonCode.mediaPlayPause, ZeehoKeyEventType.click):
+                control = .playPause
+            case (ZeehoButtonCode.mediaNext, ZeehoKeyEventType.click):
+                control = .next
+            case (ZeehoButtonCode.mediaPrevious, ZeehoKeyEventType.click):
+                control = .previous
+            case (ZeehoButtonCode.hookSwitch, ZeehoKeyEventType.click):
+                control = .hookSwitch
             default: return
             }
             self.log("极核仪表按键 → " + control.title)

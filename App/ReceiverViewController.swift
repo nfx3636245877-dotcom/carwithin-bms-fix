@@ -242,6 +242,13 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let backgroundResidency = BackgroundResidency()
     private let backgroundResidencySwitch = UISwitch()
     private let connectionResidencySwitch = UISwitch()
+    private let bikeWakeupSwitch = UISwitch()
+    private let connectionBikeWakeupSwitch = UISwitch()
+    private var bikeWakeupBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private var bikeWakeupTimer: Timer?
+    private var bikeWakeupDeadline: TimeInterval = 0
+    private var bikeDepartureStopWorkItem: DispatchWorkItem?
+    private var bikeScannedDevices: [BikeProximityWakeup.DiscoveredDevice] = []
     private var instrumentAutoStartTimer: Timer?
     private var instrumentAutoStartProbing = false
     private var instrumentAutoStartSuppressed: String?
@@ -1357,7 +1364,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         wifiPathMonitor.pathUpdateHandler = { [weak self] _ in
             DispatchQueue.main.async {
                 self?.refreshNetworkAddresses()
-                if self?.backgroundResidency.isActive == true {
+                if self?.backgroundResidency.isActive == true || self?.bikeWakeupTimer != nil {
                     self?.probeInstrumentAutoStart()
                 }
             }
@@ -2618,6 +2625,77 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         backgroundResidency.setEnabled(enabled)
         ensureInstrumentAutoStartTimer()
     }
+    @objc private func bikeWakeupChanged(_ sender: UISwitch) {
+        let enabled = sender.isOn
+        bikeWakeupSwitch.setOn(enabled, animated: false)
+        connectionBikeWakeupSwitch.setOn(enabled, animated: false)
+        if enabled, !instrumentAutoStartSwitch.isOn {
+            instrumentAutoStartSwitch.setOn(true, animated: false)
+            connectionAutoStartSwitch.setOn(true, animated: false)
+            UserDefaults.standard.set(true, forKey: "experimentalInstrumentAutoStart")
+        }
+        if !enabled {
+            endBikeWakeupWindow()
+            bikeDepartureStopWorkItem?.cancel()
+            bikeDepartureStopWorkItem = nil
+        }
+        BikeProximityWakeup.shared.setEnabled(enabled)
+        reloadVisibleSettings()
+    }
+    private func handleBikeApproached(_ name: String) {
+        bikeDepartureStopWorkItem?.cancel()
+        bikeDepartureStopWorkItem = nil
+        instrumentAutoStartFailedLocalIP = nil
+        instrumentAutoStartFailedAttempts = 0
+        instrumentAutoStartSuppressed = nil
+        if !instrumentAutoStartSwitch.isOn {
+            instrumentAutoStartSwitch.setOn(true, animated: false)
+            connectionAutoStartSwitch.setOn(true, animated: false)
+            UserDefaults.standard.set(true, forKey: "experimentalInstrumentAutoStart")
+        }
+        beginBikeWakeupWindow()
+        probeInstrumentAutoStart()
+    }
+    private func handleBikeDeparted(_ name: String) {
+        endBikeWakeupWindow()
+        bikeDepartureStopWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !BikeProximityWakeup.shared.isConnected else { return }
+            guard self.running, self.supportsInstrumentAutoStart else { return }
+            self.log("蓝牙远离车辆（\(name)），自动停止 CarPlay")
+            self.stop()
+        }
+        bikeDepartureStopWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
+    }
+    private func beginBikeWakeupWindow() {
+        endBikeWakeupWindow()
+        bikeWakeupDeadline = ProcessInfo.processInfo.systemUptime + 25
+        if bikeWakeupBackgroundTask == .invalid {
+            bikeWakeupBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "BikeProximityWakeup") { [weak self] in
+                self?.endBikeWakeupWindow()
+            }
+        }
+        bikeWakeupTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let needsZeehoReconnect = self.running && self.outputMode.zeehoProfile != nil &&
+                ((self.zeehoStatus.text ?? "").contains("失败") || (self.zeehoStatus.text ?? "").contains("超时"))
+            if (self.running && !needsZeehoReconnect) || ProcessInfo.processInfo.systemUptime >= self.bikeWakeupDeadline {
+                self.endBikeWakeupWindow()
+                return
+            }
+            self.refreshNetworkAddresses()
+            self.probeInstrumentAutoStart()
+        }
+    }
+    private func endBikeWakeupWindow() {
+        bikeWakeupTimer?.invalidate()
+        bikeWakeupTimer = nil
+        if bikeWakeupBackgroundTask != .invalid {
+            UIApplication.shared.endBackgroundTask(bikeWakeupBackgroundTask)
+            bikeWakeupBackgroundTask = .invalid
+        }
+    }
     private func ensureInstrumentAutoStartTimer() {
         let allowBackground = backgroundResidency.isActive || (running && keepAliveSwitch.isOn && outputMode.zeehoProfile != nil)
         guard instrumentAutoStartSwitch.isOn,
@@ -2643,7 +2721,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let isActive = UIApplication.shared.applicationState == .active
         let needsZeehoReconnect = running && outputMode.zeehoProfile != nil &&
             ((zeehoStatus.text ?? "").contains("失败") || (zeehoStatus.text ?? "").contains("超时"))
-        let canTriggerInBackground = backgroundResidency.isActive || (needsZeehoReconnect && keepAliveSwitch.isOn)
+        let canTriggerInBackground = backgroundResidency.isActive || bikeWakeupTimer != nil || (needsZeehoReconnect && keepAliveSwitch.isOn)
         guard instrumentAutoStartSwitch.isOn, !instrumentAutoStartProbing,
               (!running || needsZeehoReconnect), !waitingForNetwork,
               modeControl.selectedSegmentIndex == 1, identity != nil,
@@ -2685,7 +2763,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 let activeNow = UIApplication.shared.applicationState == .active
                 let stillNeedsReconnect = self.running && self.outputMode.zeehoProfile != nil &&
                     ((self.zeehoStatus.text ?? "").contains("失败") || (self.zeehoStatus.text ?? "").contains("超时"))
-                let allowBgNow = self.backgroundResidency.isActive || (stillNeedsReconnect && self.keepAliveSwitch.isOn)
+                let allowBgNow = self.backgroundResidency.isActive || self.bikeWakeupTimer != nil || (stillNeedsReconnect && self.keepAliveSwitch.isOn)
                 if !verified {
                     if self.instrumentAutoStartFailedLocalIP == endpoint.local {
                         self.instrumentAutoStartFailedAttempts += 1
@@ -3063,6 +3141,22 @@ extension ReceiverViewController {
             self?.reloadVisibleSettings()
         }
         backgroundResidency.setEnabled(residencyEnabled)
+        let bikeWakeupEnabled = BikeProximityWakeup.shared.isEnabled
+        for control in [bikeWakeupSwitch, connectionBikeWakeupSwitch] {
+            control.isOn = bikeWakeupEnabled
+            control.addTarget(self, action: #selector(bikeWakeupChanged(_:)), for: .valueChanged)
+        }
+        BikeProximityWakeup.shared.onLog = { [weak self] message in self?.log(message) }
+        BikeProximityWakeup.shared.onStatusChange = { [weak self] in
+            self?.reloadVisibleSettings()
+        }
+        BikeProximityWakeup.shared.onApproached = { [weak self] name in
+            self?.handleBikeApproached(name)
+        }
+        BikeProximityWakeup.shared.onDeparted = { [weak self] name in
+            self?.handleBikeDeparted(name)
+        }
+        BikeProximityWakeup.shared.activateIfEnabled()
         let defaults = UserDefaults.standard
         if !defaults.bool(forKey: "didApplyLeftHandDefaultV2") {
             defaults.set(false, forKey: "rightHandDrive"); defaults.set(true, forKey: "didApplyLeftHandDefaultV2")
@@ -4817,10 +4911,66 @@ extension ReceiverViewController {
         return controller
     }
 
+    private func bikeBluetoothPickerPage() -> UIViewController {
+        weak var pageRef: SettingsPageController?
+        let page = SettingsPageController(title: CWL("选择车辆蓝牙")) { [unowned self] in
+            let wakeup = BikeProximityWakeup.shared
+            var sections: [SettingsSection] = []
+            if let name = wakeup.boundPeripheralName {
+                sections.append(SettingsSection(CWL("当前已绑定"), [
+                    .info(CWL("车辆蓝牙"), name),
+                    .info(CWL("唤醒状态"), wakeup.statusText),
+                    .action(CWL("解除绑定"), icon: ("trash", .systemRed), destructive: true) { [weak self, weak pageRef] in
+                        wakeup.unbind()
+                        self?.bikeWakeupSwitch.setOn(false, animated: false)
+                        self?.connectionBikeWakeupSwitch.setOn(false, animated: false)
+                        pageRef?.reload()
+                    }
+                ]))
+            }
+            let deviceRows: [SettingsRow] = self.bikeScannedDevices.isEmpty
+                ? [.info(CWL("正在扫描附近蓝牙…"), CWL("请给车辆通电"))]
+                : self.bikeScannedDevices.map { device in
+                    .action(device.name, icon: ("dot.radiowaves.left.and.right", .systemTeal), detail: { "\(device.rssi) dBm" }) { [weak self, weak pageRef] in
+                        wakeup.bind(id: device.id, name: device.name)
+                        self?.bikeWakeupSwitch.setOn(true, animated: false)
+                        self?.connectionBikeWakeupSwitch.setOn(true, animated: false)
+                        if let self, !self.instrumentAutoStartSwitch.isOn {
+                            self.instrumentAutoStartSwitch.setOn(true, animated: false)
+                            self.connectionAutoStartSwitch.setOn(true, animated: false)
+                            UserDefaults.standard.set(true, forKey: "experimentalInstrumentAutoStart")
+                        }
+                        self?.reloadVisibleSettings()
+                        pageRef?.navigationController?.popViewController(animated: true)
+                    }
+                }
+            sections.append(SettingsSection(CWL("附近蓝牙设备"), footer: CWL("优先显示 ZEEHO / CFMOTO / NINEBOT 等车辆蓝牙。绑定后平时由蓝牙芯片零耗电待机，无需苹果快捷指令，靠近车辆通电即自动起投，离开自动停投。"), deviceRows))
+            return sections
+        }
+        pageRef = page
+        page.onAppear = { [weak self, weak page] in
+            self?.bikeScannedDevices = []
+            BikeProximityWakeup.shared.startScan(duration: 12) { [weak self, weak page] devices in
+                self?.bikeScannedDevices = devices
+                page?.reload()
+            }
+        }
+        page.onLeave = {
+            BikeProximityWakeup.shared.stopScan()
+        }
+        return page
+    }
+
     private func instrumentAutoStartSection(control: UISwitch) -> SettingsSection {
         let residencyControl = (control === connectionAutoStartSwitch) ? connectionResidencySwitch : backgroundResidencySwitch
-        return SettingsSection(CWL("仪表自动启动（实验）"), footer: CWL("开启「后台常驻等热点」后，锁屏或揣兜里也能等仪表 Wi-Fi 自动起投（状态栏会有定位图标，待机会比平时略耗电）。想完全零待机耗电，建议关闭本开关，改用系统「快捷指令 → 自动化 → 加入极核 Wi-Fi 时 → 静默启动 CarPlay」。"), [
+        let wakeupControl = (control === connectionAutoStartSwitch) ? connectionBikeWakeupSwitch : bikeWakeupSwitch
+        return SettingsSection(CWL("仪表自动启动（实验）"), footer: CWL("推荐开启「蓝牙靠近无感唤醒」并绑定车辆蓝牙（如 ZEEHO-xxxx）：无需苹果快捷指令、无状态栏定位图标、平时零待机耗电，走近车辆通电瞬间自动起投，离开自动停投。若车辆无蓝牙，也可开启下方「后台常驻等热点」。"), [
             .control(CWL("检测到仪表后自动启动"), icon: ("bolt.car.fill", .systemOrange), control),
+            .control(CWL("蓝牙靠近无感唤醒（零耗电）"), icon: ("dot.radiowaves.left.and.right", .systemTeal), wakeupControl),
+            .page(CWL("选择车辆蓝牙"), icon: ("antenna.radiowaves.left.and.right", .systemTeal), detail: { BikeProximityWakeup.shared.boundPeripheralName ?? CWL("未绑定") }) { [unowned self] in
+                self.bikeBluetoothPickerPage()
+            },
+            .info(CWL("蓝牙唤醒状态"), BikeProximityWakeup.shared.statusText),
             .control(CWL("后台常驻等热点（锁屏无感）"), icon: ("location.fill", .systemBlue), residencyControl),
             .info(CWL("常驻状态"), backgroundResidency.statusText)
         ])

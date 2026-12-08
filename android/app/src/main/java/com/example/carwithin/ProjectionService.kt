@@ -5,7 +5,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.net.wifi.p2p.WifiP2pDevice
 import android.net.ConnectivityManager
@@ -15,6 +19,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import java.net.Inet4Address
 import android.os.Binder
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -110,6 +115,7 @@ class ProjectionService : Service() {
     private var canReconnectVehicleWifi = false
     private var pendingVehicleTarget: Target? = null
     private var wifiCallback: ConnectivityManager.NetworkCallback? = null
+    private var btReceiver: BroadcastReceiver? = null
     private val settings by lazy { getSharedPreferences("projection", MODE_PRIVATE) }
 
     override fun onCreate() {
@@ -169,6 +175,36 @@ class ProjectionService : Service() {
             val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
             getSystemService(ConnectivityManager::class.java).registerNetworkCallback(request, callback)
             wifiCallback = callback
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != BluetoothDevice.ACTION_ACL_CONNECTED) return
+                @Suppress("DEPRECATION")
+                val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
+                val name = runCatching { device.name }.getOrNull().orEmpty()
+                val upper = name.uppercase()
+                val matchesVehicle = upper.startsWith("ZEEHO") || upper.startsWith("CFMOTO") ||
+                    upper.startsWith("NINEBOT") || upper.startsWith("TAILING")
+                if (!matchesVehicle || !state.value.autoStart) return
+                main.post {
+                    record("检测到车辆蓝牙连接（$name），准备自动投屏…")
+                    if (source == null) {
+                        startCarLife(withInstrument = true, canReconnect = true)
+                    } else if (autoOutput && route == null) {
+                        onWifiChanged()
+                    }
+                    main.postDelayed({ onWifiChanged() }, 3_000)
+                }
+            }
+        }
+        runCatching {
+            val filter = IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            btReceiver = receiver
         }
     }
 
@@ -729,6 +765,8 @@ class ProjectionService : Service() {
     }
 
     override fun onDestroy() {
+        btReceiver?.let { runCatching { unregisterReceiver(it) } }
+        btReceiver = null
         wifiCallback?.let { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
         wifiCallback = null
         batteryHistory.stop()

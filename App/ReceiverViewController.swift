@@ -248,6 +248,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var bikeWakeupTimer: Timer?
     private var bikeWakeupDeadline: TimeInterval = 0
     private var bikeDepartureStopWorkItem: DispatchWorkItem?
+    private var wifiLostStopWorkItem: DispatchWorkItem?
     private var bikeScannedDevices: [BikeProximityWakeup.DiscoveredDevice] = []
     private var instrumentAutoStartTimer: Timer?
     private var instrumentAutoStartProbing = false
@@ -1363,10 +1364,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         #endif
         wifiPathMonitor.pathUpdateHandler = { [weak self] _ in
             DispatchQueue.main.async {
-                self?.refreshNetworkAddresses()
-                if self?.backgroundResidency.isActive == true || self?.bikeWakeupTimer != nil {
-                    self?.probeInstrumentAutoStart()
-                }
+                self?.handleWiFiPathChange()
             }
         }
         wifiPathMonitor.start(queue: DispatchQueue(label: "CarWithin.wifiPath"))
@@ -2660,6 +2658,31 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         guard running, outputMode.zeehoProfile != nil else { return false }
         let text = zeehoStatus.text ?? ""
         return text.contains("失败") || text.contains("超时") || text.contains("自动重连")
+    }
+    private func handleWiFiPathChange() {
+        refreshNetworkAddresses()
+        let currentIP = ReceiverConfiguration.wifiIPv4Address()
+        if currentIP == nil {
+            if running, outputMode.zeehoProfile != nil, wifiLostStopWorkItem == nil {
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.wifiLostStopWorkItem = nil
+                    guard self.running, self.outputMode.zeehoProfile != nil,
+                          ReceiverConfiguration.wifiIPv4Address() == nil else { return }
+                    self.log("仪表 Wi-Fi 已断开超过 15 秒，自动停止 CarPlay")
+                    self.instrumentAutoStartSuppressed = nil
+                    self.stop()
+                }
+                wifiLostStopWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
+            }
+        } else {
+            wifiLostStopWorkItem?.cancel()
+            wifiLostStopWorkItem = nil
+            if backgroundResidency.isActive || bikeWakeupTimer != nil || zeehoNeedsReconnect {
+                probeInstrumentAutoStart()
+            }
+        }
     }
     private func handleBikeDeparted(_ name: String) {
         endBikeWakeupWindow()

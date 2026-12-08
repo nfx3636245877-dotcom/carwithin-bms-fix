@@ -132,7 +132,8 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
             throw new IllegalArgumentException("极核 TCP 模式需要 H.264");
         if(transport==Transport.ZEEHO_TCP && (codec!=Codec.H264 ||
                 !(width==1024 && (height==480 || height==600) || width==2048 && height==968
-                  || width==1600 && height==770)))
+                  || width==1600 && height==770 || width==1280 && height==672
+                  || width==800 && height==480)))
             throw new IllegalArgumentException("极核 TCP 模式需要预设对应的 H.264 尺寸");
         if(transport==Transport.TAILING_TCP && codec!=Codec.JPEG)throw new IllegalArgumentException("台铃TCP模式仅支持JPEG");
         int maxWidth=transport==Transport.ZEEHO_TCP?2048:1920;

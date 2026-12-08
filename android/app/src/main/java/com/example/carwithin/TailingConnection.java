@@ -82,7 +82,7 @@ final class TailingConnection implements AutoCloseable {
     }
     private Socket outbound(int port)throws IOException {
         Socket s=track(new Socket());if(route.network()!=null)route.network().bindSocket(s);
-        s.bind(new InetSocketAddress(route.local(),0));s.connect(new InetSocketAddress(route.remote(),port),3000);s.setSoTimeout(3000);return s;
+        s.bind(new InetSocketAddress(route.local(),0));s.connect(new InetSocketAddress(route.remote(),port),6000);s.setSoTimeout(6000);return s;
     }
     private void accept(ServerSocket server,int port) {
         try {
@@ -104,7 +104,7 @@ final class TailingConnection implements AutoCloseable {
                     s.setSoTimeout(0);
                     int first=in.read();
                     if(first<0) throw new EOFException("极核控制连接已关闭");
-                    s.setSoTimeout(5000);
+                    s.setSoTimeout(10000);
                     in.unread(first);
                 }
                 TailingProtocol.Message m=TailingProtocol.read(in,zeeho());int cmd=m.command();String response=null;boolean reply=true;

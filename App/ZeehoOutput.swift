@@ -214,9 +214,11 @@ final class ZeehoOutput {
                                         return encode(image, size: size, at: ProcessInfo.processInfo.systemUptime, forceKeyframe: first)
                                     }
                                     guard let result else {
-                                        // Preserve the pending pull request until an encodable frame is available.
+                                        // Preserve the pending pull request until an encodable frame is available
+                                        // (allow up to 3s for VideoToolbox recovery across iPhone lock/unlock transitions).
                                         var recovered: H264EncodedFrame?
-                                        for _ in 0..<20 where active && recovered == nil {
+                                        for retry in 0..<60 where active && recovered == nil {
+                                            if retry == 10 || retry == 30 { requestKeyframe() }
                                             Thread.sleep(forTimeInterval: 0.05)
                                             recovered = queue.sync {
                                                 guard let image = latest else { return nil }
@@ -244,7 +246,8 @@ final class ZeehoOutput {
                     }
                     currentConnection.close()
                     if !active { break }
-                    for _ in 0..<10 where active {
+                    let delayTicks = min(10 + max(0, attempt - 2) * 5, 25)
+                    for _ in 0..<delayTicks where active {
                         Thread.sleep(forTimeInterval: 0.2)
                     }
                 }
@@ -361,8 +364,8 @@ final class ZeehoOutput {
                 guard let frame = try nextRelayFrame() else {
                     guard active, isRelaying else { break }
                     requestRelayKeyframe()
-                    if ProcessInfo.processInfo.systemUptime - lastPicture >= 10 {
-                        throw ConfigurationError("H.264 直传连续 10 秒未收到完整源画面，请查看锁屏前后日志或改用兼容转码")
+                    if ProcessInfo.processInfo.systemUptime - lastPicture >= 25 {
+                        throw ConfigurationError("H.264 直传连续 25 秒未收到完整源画面，请查看锁屏前后日志或改用兼容转码")
                     }
                     continue
                 }

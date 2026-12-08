@@ -110,8 +110,8 @@ final class TailingConnection: @unchecked Sendable {
         if let announcement {
             try announcement.write(TailingProtocol.control(0x70000010, payload: TailingProtocol.json([
                 "phoneType": "iOS", "packageName": phone.package
-            ])))
-            let reply = try TailingProtocol.readControl { try announcement.readExactly($0, timeout: 3) }
+            ])), timeout: 6)
+            let reply = try TailingProtocol.readControl { try announcement.readExactly($0, timeout: 6) }
             guard reply.command == 0x70000011,
                   try TailingProtocol.object(reply.payload)["status"] as? Bool == true else {
                 throw TailingError.protocolFailure(CWL("仪表未接受 iOS 投屏请求"))
@@ -155,7 +155,7 @@ final class TailingConnection: @unchecked Sendable {
         let socket = try videoSocket()
         let packet = try TailingProtocol.h264(accessUnit, includePrefix: !sentH264Prefix)
         do {
-            try socket.write(packet)
+            try socket.write(packet, timeout: 10)
             sentH264Prefix = true
         } catch {
             throw terminalError(or: TailingError.channel(CWL("发送 H.264"), error))

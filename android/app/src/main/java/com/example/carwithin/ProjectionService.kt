@@ -542,8 +542,14 @@ class ProjectionService : Service() {
                             stopOutput("极核正在自动重连…")
                             main.postDelayed({
                                 if (autoOutput && source != null && output == null) {
-                                    if (route != null) startOutput(false)
-                                    else if (state.value.model.supportsAp) connectInstrumentAp(silent = true)
+                                    val activeRoute = route
+                                    if (activeRoute != null && (!apRoute || getSystemService(ConnectivityManager::class.java).getLinkProperties(activeRoute.network()) != null)) {
+                                        startOutput(false)
+                                    } else if (state.value.model.supportsAp) {
+                                        apRoute = false
+                                        route = null
+                                        connectInstrumentAp(silent = true)
+                                    }
                                 }
                             }, 2_000)
                         } else {

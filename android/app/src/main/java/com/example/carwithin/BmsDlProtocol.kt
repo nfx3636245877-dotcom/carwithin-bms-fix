@@ -62,7 +62,7 @@ internal class DlBmsSession : BmsReadSession {
                 continue
             }
             val bytesInFrame = 15 + d.le(11)
-            if (bytesInFrame > 256) { discard(if (encrypted) 16 else 1); continue }
+            if (bytesInFrame > 157) { discard(if (encrypted) 16 else 1); continue }
             val wireLength = if (encrypted) (bytesInFrame + 15) / 16 * 16 else bytesInFrame
             if (length < wireLength) break
             discard(wireLength)
@@ -110,15 +110,15 @@ internal class DlBmsSession : BmsReadSession {
 }
 
 internal fun decodeDl(payload: ByteArray): BmsReading? {
-    if (payload.size !in 46..240) return null
+    if (payload.size !in 46..142) return null
     val d = BmsBytes(payload)
-    val full = payload.size >= 142 || (payload.size >= 78 && d.u(0) in 32..126 &&
+    val full = payload.size == 142 || (payload.size >= 78 && d.u(0) in 32..126 &&
         (0 until 32).all { d.u(it) == 0 || d.u(it) in 32..126 })
     val offset = if (full) 32 else 0
     val base = if (full) 78 else 46
     val cells = d.u(offset + 1)
     val sensors = d.u(offset + 20)
-    if (cells > 32 || sensors > 9 || payload.size < base + cells * 2) return null
+    if (cells !in 1..32 || sensors > 9 || payload.size < base + cells * 2) return null
     val volts = d.le(offset + 10) / 10.0
     if (volts > 650) return null
     fun capacity(index: Int) = d.u32(index).takeUnless { it == 0xffffffffL }?.div(10.0)

@@ -2,6 +2,8 @@ package com.example.carwithin
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
+import android.app.ActivityOptions
 import android.app.PictureInPictureParams
 import android.content.res.Configuration
 import android.util.Rational
@@ -10,12 +12,21 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.ViewConfiguration
+import kotlin.math.abs
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.view.MotionEvent
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -43,6 +54,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -119,9 +131,17 @@ import kotlinx.coroutines.launch
 private val instrumentBrands = listOf(
     "九号" to listOf(InstrumentModel.NINEBOT_JPEG, InstrumentModel.NINEBOT_FIVE, InstrumentModel.NINEBOT_SEVEN),
     "台铃" to listOf(InstrumentModel.TAILING),
-    "极核" to listOf(InstrumentModel.ZEEHO, InstrumentModel.ZEEHO_AE5I, InstrumentModel.ZEEHO_SEPLUS, InstrumentModel.ZEEHO_AE2, InstrumentModel.ZEEHO_AE4I, InstrumentModel.ZEEHO_AE8),
-    "首驱" to listOf(InstrumentModel.SHOUQU_43, InstrumentModel.SHOUQU_FIVE, InstrumentModel.SHOUQU_62),
-    "凯越" to listOf(InstrumentModel.KOVE_625X, InstrumentModel.KOVE_450RR_MAN_ISLAND_2),
+    "极核" to listOf(InstrumentModel.ZEEHO, InstrumentModel.ZEEHO_AE5I, InstrumentModel.ZEEHO_SEPLUS, InstrumentModel.ZEEHO_AE2, InstrumentModel.ZEEHO_AE4I, InstrumentModel.ZEEHO_AE3, InstrumentModel.ZEEHO_AE8),
+    "春风" to listOf(InstrumentModel.CFMOTO_5, InstrumentModel.CFMOTO_62, InstrumentModel.CFMOTO_700MT,
+        InstrumentModel.CFMOTO_800MT, InstrumentModel.CFMOTO_800MTX, InstrumentModel.CFMOTO_675SRR, InstrumentModel.CFMOTO_500SR),
+    "本田" to listOf(InstrumentModel.HONDA_NS150LA, InstrumentModel.HONDA_NS125LA, InstrumentModel.HONDA_NS150GX, InstrumentModel.HONDA_NWG150),
+    "赛科龙" to listOf(InstrumentModel.ZONGSHEN_RT150E),
+    "贝纳利" to listOf(InstrumentModel.BENELLI_TRK),
+    "无极" to listOf(InstrumentModel.VOGE_DS800X, InstrumentModel.VOGE_SR150C),
+    "升仕" to listOf(InstrumentModel.ZONTES_368E, InstrumentModel.ZONTES_368G, InstrumentModel.ZONTES_703RR),
+    "钱江" to listOf(InstrumentModel.QJ_SRT550),
+    "首驱" to listOf(InstrumentModel.SHOUQU_43, InstrumentModel.SHOUQU_FIVE, InstrumentModel.SHOUQU_FIVE_JPEG, InstrumentModel.SHOUQU_62),
+    "凯越" to listOf(InstrumentModel.KOVE_625X, InstrumentModel.KOVE_450RR_MAN_ISLAND_1, InstrumentModel.KOVE_450RR_MAN_ISLAND_2, InstrumentModel.KOVE_450RR_HP, InstrumentModel.KOVE_450R, InstrumentModel.KOVE_800X_HARD),
     "摩托莫里尼" to listOf(InstrumentModel.MORINI_XCAPE_1200),
 )
 
@@ -131,19 +151,29 @@ class MainActivity : ComponentActivity() {
     private var bound = false
     private var resumed by mutableStateOf(false)
     private var floatingPreview by mutableStateOf(false)
+    private var honorAdapterNeedsHost by mutableStateOf(false)
+    private val navigationPreferences by lazy { getSharedPreferences("android_navigation", MODE_PRIVATE) }
+    private var fullAmapEnabled by mutableStateOf(false)
+    private var unrestricted by mutableStateOf(true)
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         floatingPreview = isInPictureInPictureMode
     }
-    private var pendingAutomationAction: String? = null
-    private var autoStartSuppressed = false
-
+    private var pendingDeepLink: String? = null
+    private var didAutoStartOnLaunch = false
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             val service = (binder as ProjectionService.LocalBinder).service
             projection = service
-            runAutomationOrAutoStart(service)
+            val action = pendingDeepLink
+            pendingDeepLink = null
+            if (action != null) {
+                handleDeepLinkAction(service, action)
+            } else if (!didAutoStartOnLaunch && service.state.value.autoStart && !service.state.value.carLifeRunning) {
+                didAutoStartOnLaunch = true
+                service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission(), host = selectedHost)
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
@@ -151,41 +181,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun captureAutomationIntent(intent: Intent?) {
-        val data = intent?.data ?: return
-        if (!data.scheme.equals("carwithin", ignoreCase = true)) return
-        when (data.host?.lowercase(java.util.Locale.ROOT)) {
-            "start" -> pendingAutomationAction = "start"
-            "stop" -> pendingAutomationAction = "stop"
+    private fun handleDeepLinkAction(service: ProjectionService, action: String) {
+        when (action) {
+            "start" -> {
+                if (!service.state.value.carLifeRunning) {
+                    service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission(), host = selectedHost)
+                }
+            }
+            "stop" -> {
+                service.pauseOutput()
+                service.stopCarLife()
+            }
         }
     }
 
-    private fun runAutomationOrAutoStart(service: ProjectionService) {
-        val action = pendingAutomationAction
-        if (action != null) {
-            pendingAutomationAction = null
-            when (action) {
-                "start" -> {
-                    autoStartSuppressed = false
-                    if (!service.state.value.carLifeRunning) {
-                        service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission())
-                        openCarPlus(this, service)
-                    }
-                }
-                "stop" -> {
-                    autoStartSuppressed = true
-                    service.pauseOutput()
-                    service.stopCarLife()
-                }
-            }
-            return
-        }
-        if (resumed && service.state.value.autoStart && !service.state.value.carLifeRunning && !autoStartSuppressed) {
-            autoStartSuppressed = true
-            service.record("自动投屏：已自动启动本机 CarLife 与仪表输出")
-            service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission())
-            openCarPlus(this, service)
-        }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val host = intent.data?.takeIf { it.scheme == "carwithin" }?.host ?: return
+        projection?.let { handleDeepLinkAction(it, host) } ?: run { pendingDeepLink = host }
     }
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (hasWifiPermission()) {
@@ -198,33 +212,67 @@ class MainActivity : ComponentActivity() {
     }
     private val instrumentHotspotPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED &&
-            projection?.state?.value?.model?.isShouqu == true) {
+            projection?.state?.value?.model?.usesNamedAp == true) {
             projection?.connectInstrumentAp()
         }
     }
-    private var pendingVehicleScan = false
-    private var scanGattBattery = false
-    private fun startBatteryScan(gatt: Boolean) {
-        val service = projection ?: return
-        if (gatt) {
-            service.xiaoha.stop()
-            service.bms.start()
-        } else {
-            service.bms.stopScan()
-            service.bms.disconnect()
-            service.xiaoha.start()
-        }
+    private val thinkerRidePermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (ThinkerRideBle.hasPermissions(this, scan = true)) projection?.scanThinkerRide()
+        else android.widget.Toast.makeText(this, "请允许仪表蓝牙扫描权限", android.widget.Toast.LENGTH_SHORT).show()
     }
-    private val batteryPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (NinebotVehicleBle.permissions(true).all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) {
-            startBatteryScan(scanGattBattery)
+
+    private fun scanThinkerRide() {
+        val missing = ThinkerRideBle.permissions(scan = true).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) projection?.scanThinkerRide() else thinkerRidePermissions.launch(missing.toTypedArray())
+    }
+    private var pendingEasyConnBleConnect: EasyConnBleLink.Device? = null
+    private var pendingEasyConnBleShowAll = false
+    private val easyConnBlePermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val connectTarget = pendingEasyConnBleConnect
+        val showAll = pendingEasyConnBleShowAll
+        pendingEasyConnBleConnect = null
+        pendingEasyConnBleShowAll = false
+        if (connectTarget != null) {
+            if (EasyConnBleLink.hasPermissions(this, scan = false)) projection?.connectEasyConnBle(connectTarget)
+            else android.widget.Toast.makeText(this, "请允许蓝牙与附近 Wi-Fi 设备权限", android.widget.Toast.LENGTH_SHORT).show()
+        } else {
+            if (EasyConnBleLink.hasPermissions(this, scan = true)) projection?.scanEasyConnBle(showAll)
+            else android.widget.Toast.makeText(this, "请允许蓝牙与附近 Wi-Fi 设备权限", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun requestBatteryScan(gatt: Boolean) {
-        scanGattBattery = gatt
+    private fun scanEasyConnBle(showAll: Boolean = false) {
+        val missing = EasyConnBleLink.permissions(scan = true).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) projection?.scanEasyConnBle(showAll) else {
+            pendingEasyConnBleConnect = null
+            pendingEasyConnBleShowAll = showAll
+            easyConnBlePermissions.launch(missing.toTypedArray())
+        }
+    }
+
+    private fun connectEasyConnBle(device: EasyConnBleLink.Device) {
+        val missing = EasyConnBleLink.permissions(scan = false).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) projection?.connectEasyConnBle(device) else {
+            pendingEasyConnBleConnect = device
+            pendingEasyConnBleShowAll = false
+            easyConnBlePermissions.launch(missing.toTypedArray())
+        }
+    }
+    private var pendingVehicleScan = false
+    private var restoreBatteryAfterPermission = false
+    private fun performBatteryScan() {
+        val service = projection ?: return
+        if (!restoreBatteryAfterPermission || !service.resumeRememberedBattery()) service.findBatteryDevices()
+    }
+    private val batteryPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (NinebotVehicleBle.permissions(true).all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED })
+            performBatteryScan()
+    }
+
+    private fun requestBatteryScan(restore: Boolean = false) {
+        restoreBatteryAfterPermission = restore
         val missing = NinebotVehicleBle.permissions(true).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isEmpty()) startBatteryScan(gatt) else batteryPermissions.launch(missing.toTypedArray())
+        if (missing.isEmpty()) performBatteryScan() else batteryPermissions.launch(missing.toTypedArray())
     }
     private var pendingVehiclePair: NinebotVehicle? = null
     private val vehiclePermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -253,34 +301,39 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val hostPreferences by lazy { getPreferences(MODE_PRIVATE) }
+    private var preferredHost by mutableStateOf<LocalCarLifeHost?>(null)
+    private var installedHosts by mutableStateOf(emptyList<LocalCarLifeHost>())
+    private val selectedHost: LocalCarLifeHost?
+        get() = LocalCarLifeHost.resolve(preferredHost, installedHosts)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingDeepLink = intent?.data?.takeIf { it.scheme == "carwithin" }?.host
+        fullAmapEnabled = Build.VERSION.SDK_INT >= 29 && navigationPreferences.getBoolean("full_amap", false)
         enableEdgeToEdge()
-        captureAutomationIntent(intent)
+        val savedHost = hostPreferences.getString("carlife_host", null)
+        preferredHost = LocalCarLifeHost.entries.firstOrNull { it.name == savedHost }
         bound = bindService(Intent(this, ProjectionService::class.java), connection, Context.BIND_AUTO_CREATE)
         setContent { CarWithinTheme { Interface() } }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        captureAutomationIntent(intent)
-        projection?.let(::runAutomationOrAutoStart)
     }
 
     override fun onResume() {
         super.onResume()
         resumed = true
-        projection?.let(::runAutomationOrAutoStart)
+        unrestricted = isUnrestricted()
+        installedHosts = LocalCarLifeHost.installed(this)
+        honorAdapterNeedsHost = LocalCarLifeHost.honorAdapterNeedsSeparateHost { name ->
+            runCatching { packageManager.getPackageInfo(name, 0) }.isSuccess
+        }
     }
 
     override fun onPause() {
         resumed = false
-        autoStartSuppressed = false
         super.onPause()
     }
 
-    private enum class Page { HOME, SETTINGS, OUTPUT, VEHICLES, VEHICLE_NAME, BATTERY, SOUND, ABOUT, HISTORY, DIAGNOSTICS, COFFEE, THANKS, SUPPORT_INFO, FULLSCREEN }
+    private enum class Page { HOME, SETTINGS, OUTPUT, VEHICLES, VEHICLE_NAME, BATTERY, BATTERY_DEVICE, BATTERY_SUPPORT, BATTERY_CARD, BATTERY_FIELDS, BATTERY_RECORDS, BATTERY_DETAILS, SOUND, ABOUT, HISTORY, DIAGNOSTICS, COFFEE, THANKS, SUPPORT_INFO, FULLSCREEN }
 
     @Composable
     private fun Interface() {
@@ -298,7 +351,8 @@ class MainActivity : ComponentActivity() {
             Page.SETTINGS, Page.FULLSCREEN -> 1
             Page.ABOUT, Page.DIAGNOSTICS, Page.VEHICLES, Page.VEHICLE_NAME, Page.BATTERY, Page.SOUND -> 2
             Page.COFFEE, Page.THANKS -> (if (supportRoot == Page.THANKS) 3 else 2) + if (destination == supportRoot) 0 else 1
-            Page.HISTORY -> 3
+            Page.BATTERY_DEVICE, Page.BATTERY_SUPPORT, Page.BATTERY_CARD, Page.BATTERY_RECORDS, Page.BATTERY_DETAILS, Page.HISTORY -> 3
+            Page.BATTERY_FIELDS -> 4
             Page.SUPPORT_INFO -> if (supportRoot == Page.COFFEE) 3 else 5
         }
         var checking by remember { mutableStateOf(false) }
@@ -310,6 +364,14 @@ class MainActivity : ComponentActivity() {
         val service = projection
         val state = service?.state?.collectAsState()?.value ?: ProjectionState()
         val pageState = rememberSaveableStateHolder()
+        LaunchedEffect(resumed, state.pictureReady, state.fullAmapPending) {
+            if (resumed && state.pictureReady && state.fullAmapPending && service != null) {
+                // The car host can still bring its default navigation to the front after the first video frame.
+                delay(2_500)
+                service.setFullAmapPending(false)
+                openFullAmap(service, state.width, state.height)
+            }
+        }
         val idle = service != null && !state.carLifeRunning && !state.outputRunning && !state.connecting
         fun check(manual: Boolean) {
             if (checking || downloadingUpdate != null || loadingRelease != null) return
@@ -368,6 +430,8 @@ class MainActivity : ComponentActivity() {
         fun back() {
             page = when (page) {
                 Page.ABOUT, Page.DIAGNOSTICS, Page.VEHICLES, Page.VEHICLE_NAME, Page.BATTERY, Page.SOUND -> Page.SETTINGS
+                Page.BATTERY_FIELDS -> Page.BATTERY_CARD
+                Page.BATTERY_DEVICE, Page.BATTERY_SUPPORT, Page.BATTERY_CARD, Page.BATTERY_RECORDS, Page.BATTERY_DETAILS -> Page.BATTERY
                 Page.HISTORY -> Page.ABOUT
                 Page.SUPPORT_INFO -> supportRoot
                 Page.COFFEE, Page.THANKS -> if (page != supportRoot) supportRoot
@@ -377,10 +441,22 @@ class MainActivity : ComponentActivity() {
             }
         }
         BackHandler(page != Page.HOME) { back() }
-        if ((page == Page.FULLSCREEN || floatingPreview) && service != null) {
+        val inFullscreen = (page == Page.FULLSCREEN || floatingPreview) && service != null
+        val preserveVirtualIme = inFullscreen && fullAmapEnabled
+        DisposableEffect(preserveVirtualIme) {
+            if (preserveVirtualIme) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            }
+            onDispose {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            }
+        }
+        if (inFullscreen) {
             Box(Modifier.fillMaxSize().background(UiColor(0xFF030819))) {
                 Box(Modifier.align(Alignment.Center).fillMaxWidth().aspectRatio(state.width.toFloat() / state.height)) {
-                    AndroidView(modifier = Modifier.fillMaxSize(), factory = { PreviewView(it, service) })
+                    AndroidView(modifier = Modifier.fillMaxSize(), factory = { previewView(it, service) })
                     val card by service.batteryCard.frame.collectAsState()
                     BatteryOverlay(card, Modifier.fillMaxSize())
                 }
@@ -410,6 +486,12 @@ class MainActivity : ComponentActivity() {
                             Page.VEHICLES -> "车辆配对"
                             Page.VEHICLE_NAME -> "车辆名称与按钮"
                             Page.BATTERY -> "电池与 BMS"
+                            Page.BATTERY_DEVICE -> "BMS 连接设备"
+                            Page.BATTERY_SUPPORT -> "板型与支持范围"
+                            Page.BATTERY_CARD -> "BMS 卡片显示"
+                            Page.BATTERY_FIELDS -> "字段顺序"
+                            Page.BATTERY_RECORDS -> "本次统计与记录"
+                            Page.BATTERY_DETAILS -> "电池详情"
                             Page.SOUND -> "声音"
                             Page.ABOUT -> "关于"
                             Page.HISTORY -> "版本记录"
@@ -471,7 +553,38 @@ class MainActivity : ComponentActivity() {
                                 Page.OUTPUT -> if (service != null) Output(service, state)
                                 Page.VEHICLES -> if (service != null) VehiclePairing(service, state)
                                 Page.VEHICLE_NAME -> if (service != null) VehicleName(service, state)
-                                Page.BATTERY -> if (service != null) BatterySettings(service)
+                                Page.BATTERY -> if (service != null) BatteryOverview(service,
+                                    toggle = { enabled ->
+                                        service.setBatteryReading(enabled)
+                                        if (enabled && service.rememberedBattery.value != null) requestBatteryScan(restore = true)
+                                    }, device = { page = Page.BATTERY_DEVICE }, support = { page = Page.BATTERY_SUPPORT },
+                                    card = { page = Page.BATTERY_CARD }, records = { page = Page.BATTERY_RECORDS },
+                                    details = { page = Page.BATTERY_DETAILS })
+                                Page.BATTERY_DEVICE -> if (service != null) BatteryConnectionSettings(service) {
+                                    if (service.bms.state.value.scanning) service.stopBatteryDiscovery()
+                                    else {
+                                        service.setBatteryReading(true)
+                                        requestBatteryScan()
+                                    }
+                                }
+                                Page.BATTERY_SUPPORT -> if (service != null) BatterySupportSettings(service)
+                                Page.BATTERY_CARD -> if (service != null) {
+                                    val frame by service.batteryCard.frame.collectAsState()
+                                    BatteryCardSettings(frame.config, frame.reading, state.model.profile,
+                                        onFields = { page = Page.BATTERY_FIELDS }, update = service.batteryCard::update)
+                                }
+                                Page.BATTERY_FIELDS -> if (service != null) {
+                                    val config by service.batteryCard.config.collectAsState()
+                                    BatteryFieldSettings(config, service.batteryCard::update)
+                                }
+                                Page.BATTERY_RECORDS -> if (service != null) {
+                                    val remembered by service.rememberedBattery.collectAsState()
+                                    Group("骑行记录") {
+                                        BatteryRideSettings(service.batteryHistory,
+                                            remembered?.id, remembered?.name, state.vehicleLabel)
+                                    }
+                                }
+                                Page.BATTERY_DETAILS -> if (service != null) BatteryDetailSettings(service)
                                 Page.SOUND -> if (service != null) SoundSettings(service, state)
                                 Page.SETTINGS -> {
                                     Group("连接与输出") {
@@ -499,6 +612,23 @@ class MainActivity : ComponentActivity() {
                                         Setting(Icons.Outlined.Build, Gray, "输出设置") { showOutput(Page.SETTINGS) }
                                     }
                                     Group("CarLife") {
+                                        Box {
+                                            var hostsExpanded by remember { mutableStateOf(false) }
+                                            val hostLabel = if (preferredHost in installedHosts) selectedHost?.title
+                                                else selectedHost?.let { "自动 · ${it.title}" } ?: "自动"
+                                            Setting(Icons.Outlined.Build, Blue, "本机车联组件", hostLabel,
+                                                enabled = !state.carLifeRunning, selector = true) { hostsExpanded = true }
+                                            DropdownMenu(hostsExpanded, { hostsExpanded = false }) {
+                                                (listOf(null) + installedHosts).forEach { host ->
+                                                    DropdownMenuItem(text = { Text(host?.title ?: "自动") }, onClick = {
+                                                        preferredHost = host
+                                                        hostPreferences.edit().putString("carlife_host", host?.name).apply()
+                                                        hostsExpanded = false
+                                                    })
+                                                }
+                                            }
+                                        }
+                                        Rule()
                                         var expanded by remember { mutableStateOf(false) }
                                         Box {
                                             Setting(ImageVector.vectorResource(R.drawable.ic_frame_speed), Green, "画面", "${state.fps} FPS",
@@ -521,6 +651,57 @@ class MainActivity : ComponentActivity() {
                                             if (state.model == InstrumentModel.BROWSER && state.browserSound) "Wi-Fi 伴音" else "手机输出") { page = Page.SOUND }
                                         Rule()
                                         Setting(Icons.Outlined.Build, Blue, "车辆名称与按钮") { page = Page.VEHICLE_NAME }
+                                    }
+                                    if (Build.VERSION.SDK_INT >= 29) {
+                                        Group("导航") {
+                                            Setting(Icons.AutoMirrored.Outlined.ArrowForward, Blue, "高德完整地图", trailing = {
+                                                Switch(fullAmapEnabled, onCheckedChange = { enabled ->
+                                                    fullAmapEnabled = enabled
+                                                    if (!enabled) projection?.setFullAmapPending(false)
+                                                    navigationPreferences.edit().putBoolean("full_amap", enabled).apply()
+                                                })
+                                            })
+                                            if (fullAmapEnabled && state.model != InstrumentModel.BROWSER) {
+                                                Rule()
+                                                var resolutionExpanded by remember { mutableStateOf(false) }
+                                                Box {
+                                                    val currentCanvas = service?.resolvedCanvasFor(state.resolutionMode, state.model)
+                                                        ?: (state.resolvedCanvasWidth to state.resolvedCanvasHeight)
+                                                    val resValue = when (state.resolutionMode) {
+                                                        CarLifeResolutionMode.PHONE_PROPORTIONAL,
+                                                        CarLifeResolutionMode.INSTRUMENT_PROPORTIONAL ->
+                                                            "${state.resolutionMode.title}（${currentCanvas.first}×${currentCanvas.second}）"
+                                                        else -> state.resolutionMode.title
+                                                    }
+                                                    Setting(Icons.Outlined.Build, Blue, "画布分辨率", resValue,
+                                                        enabled = idle, selector = true) { resolutionExpanded = true }
+                                                    DropdownMenu(resolutionExpanded, { resolutionExpanded = false }) {
+                                                        CarLifeResolutionMode.entries.forEach { mode ->
+                                                            val size = service?.resolvedCanvasFor(mode, state.model)
+                                                            val label = when (mode) {
+                                                                CarLifeResolutionMode.PHONE_PROPORTIONAL,
+                                                                CarLifeResolutionMode.INSTRUMENT_PROPORTIONAL ->
+                                                                    if (size != null) "${mode.title} · ${size.first}×${size.second}（${mode.note}）"
+                                                                    else "${mode.title}（${mode.note}）"
+                                                                else -> "${mode.title}（${mode.note}）"
+                                                            }
+                                                            DropdownMenuItem(text = { Text(label) }, onClick = {
+                                                                service?.selectResolutionMode(mode)
+                                                                resolutionExpanded = false
+                                                            })
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Rule()
+                                            Setting(Icons.Outlined.CheckCircle, if (unrestricted) Green else Orange, "锁屏继续投屏",
+                                                if (unrestricted) "已允许" else "去设置", external = !unrestricted) { openAppDetails() }
+                                            Text("适用于 OPPO Car+ 与小米 CarWith。启动后在车机画面打开手机版高德；Car+ 点左栏图标可返回当前导航。" +
+                                                "小米手机需把本应用「省电策略」设为「无限制」，否则锁屏几秒后系统会冻结本应用，画面停止。",
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
                                     Group("电池") {
                                         Setting(Icons.Outlined.CheckCircle, Green, "电池与 BMS") { page = Page.BATTERY }
@@ -592,16 +773,8 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Group("连接日志") {
                                         if (state.logs.isEmpty()) Text("暂无日志", Modifier.padding(16.dp))
-                                        else {
-                                            Setting(Icons.Outlined.Share, Blue, "复制全部日志（${state.logs.size} 条）") {
-                                                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                                cm.setPrimaryClip(android.content.ClipData.newPlainText("CarWithin 日志", state.logs.joinToString("\n")))
-                                                android.widget.Toast.makeText(this@MainActivity, "已复制日志", android.widget.Toast.LENGTH_SHORT).show()
-                                            }
-                                            Rule()
-                                            state.logs.forEach { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
-                                                style = MaterialTheme.typography.bodySmall) }
-                                        }
+                                        else state.logs.forEach { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                                            style = MaterialTheme.typography.bodySmall) }
                                     }
                                 }
                                 Page.COFFEE, Page.THANKS -> Unit
@@ -750,7 +923,6 @@ class MainActivity : ComponentActivity() {
         service: ProjectionService, state: ProjectionState, showOutput: () -> Unit, fullScreen: () -> Unit, showLiveSurface: Boolean,
     ) {
         val colors = MaterialTheme.colorScheme
-        val carPlusAvailable = remember { packageManager.getLaunchIntentForPackage("com.oplus.ocar") != null }
         Group {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -762,7 +934,7 @@ class MainActivity : ComponentActivity() {
                             color = colors.onSurfaceVariant)
                     }
                 }
-                Text("使用手机自带的兼容车联组件运行 CarLife，并在本机查看画面。",
+                Text("使用兼容的车联组件运行 CarLife，并在本机查看画面。",
                     color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 Surface(color = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
                     shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
@@ -772,22 +944,31 @@ class MainActivity : ComponentActivity() {
                         Text(
                             when {
                                 state.carLifeRunning -> state.source
-                                carPlusAvailable -> "准备就绪"
-                                else -> "需要兼容车联组件"
+                                else -> selectedHost?.title ?: if (honorAdapterNeedsHost)
+                                    "荣耀内置转换盒不支持同机连接" else "需要兼容车联组件"
                             },
                             style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
+                if (!state.carLifeRunning && selectedHost == null && honorAdapterNeedsHost) {
+                    Text(
+                        "请在荣耀应用市场安装独立百度 CarLife+（包名 com.baidu.carlife），再返回重试。",
+                        color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 ModelSelector(service, state)
                 Button(
                     onClick = {
-                        if (state.carLifeRunning) {
-                            autoStartSuppressed = true
-                            service.stopCarLife()
-                        } else {
-                            service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission())
-                            openCarPlus(this@MainActivity, service)
+                        if (state.carLifeRunning) service.stopCarLife()
+                        else {
+                            val host = selectedHost
+                            if (service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission(), host = host)) {
+                                service.setFullAmapPending(fullAmapEnabled)
+                                if (fullAmapEnabled && !unrestricted) service.record("省电策略未设为无限制，锁屏后 CarLife 会断流")
+                                if (host == null) service.record("请手动打开系统车联组件或独立百度 CarLife+")
+                                else host.launch(this@MainActivity, service::record)
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
@@ -797,6 +978,20 @@ class MainActivity : ComponentActivity() {
                         else Icons.Outlined.PlayArrow, null)
                     Spacer(Modifier.width(8.dp))
                     Text(if (state.carLifeRunning) "停止 CarLife" else "启动本机 CarLife", textAlign = TextAlign.Center)
+                }
+                if (fullAmapEnabled && state.carLifeRunning) {
+                    // The car host may bring its own desktop back; this returns to the phone map without ending guidance.
+                    FilledTonalButton(
+                        onClick = { lifecycleScope.launch { openFullAmap(service, state.width, state.height, resumeExisting = true) } },
+                        enabled = state.pictureReady,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(15.dp),
+                    ) { Text("在车机画面打开高德完整地图") }
+                    if (!unrestricted) {
+                        TextButton(onClick = ::openAppDetails, modifier = Modifier.fillMaxWidth()) {
+                            Text("锁屏会断流 · 把省电策略设为「无限制」", color = Orange)
+                        }
+                    }
                 }
             }
         }
@@ -842,7 +1037,7 @@ class MainActivity : ComponentActivity() {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.fillMaxWidth().aspectRatio(state.width.toFloat() / state.height)
                     .clip(RoundedCornerShape(14.dp)).background(UiColor(0xFF080F24))) {
-                    AndroidView(modifier = Modifier.fillMaxSize(), factory = { PreviewView(it, service) })
+                    AndroidView(modifier = Modifier.fillMaxSize(), factory = { previewView(it, service) })
                     val card by service.batteryCard.frame.collectAsState()
                     BatteryOverlay(card, Modifier.fillMaxSize())
                 }
@@ -962,71 +1157,11 @@ class MainActivity : ComponentActivity() {
         var editingArea by remember(state.model) { mutableStateOf(false) }
         Group("输出设置") {
             ModelSelector(service, state)
-            if (state.model.isZeeho) {
-                var pickingRes by remember { mutableStateOf(false) }
-                var pickingFps by remember { mutableStateOf(false) }
-                var pickingScale by remember { mutableStateOf(false) }
-                val resOptions = listOf(
-                    "auto" to "默认（按车型）",
-                    "800x480" to "800×480",
-                    "1024x480" to "1024×480",
-                    "1024x600" to "1024×600",
-                    "1280x672" to "1280×672",
-                    "1280x720" to "1280×720",
-                    "1280x800" to "1280×800",
-                    "1600x770" to "1600×770",
-                    "2048x968" to "2048×968",
-                )
-                val fpsOptions = listOf(0 to "默认（按车型）", 25 to "25 FPS", 30 to "30 FPS", 45 to "45 FPS", 50 to "50 FPS", 60 to "60 FPS（实验）")
-                val scaleOptions = listOf(0 to "适应（保留比例）", 1 to "满屏拉伸（无黑边）", 2 to "满屏裁剪")
-                Rule()
-                Box {
-                    Setting(Icons.Outlined.Settings, Green, "极核分辨率",
-                        resOptions.find { it.first == state.zeehoResolution }?.second ?: "默认（按车型）",
-                        enabled = !state.outputRunning) { pickingRes = true }
-                    DropdownMenu(pickingRes, onDismissRequest = { pickingRes = false }) {
-                        resOptions.forEach { (key, label) ->
-                            DropdownMenuItem(text = { Text(label) }, onClick = {
-                                service.selectZeehoResolution(key)
-                                pickingRes = false
-                            })
-                        }
-                    }
-                }
-                Rule()
-                Box {
-                    Setting(ImageVector.vectorResource(R.drawable.ic_frame_speed), Green, "极核目标帧率",
-                        fpsOptions.find { it.first == state.zeehoFps }?.second ?: "默认（按车型）",
-                        enabled = !state.outputRunning) { pickingFps = true }
-                    DropdownMenu(pickingFps, onDismissRequest = { pickingFps = false }) {
-                        fpsOptions.forEach { (fps, label) ->
-                            DropdownMenuItem(text = { Text(label) }, onClick = {
-                                service.selectZeehoFps(fps)
-                                pickingFps = false
-                            })
-                        }
-                    }
-                }
-                Rule()
-                Box {
-                    Setting(Icons.Outlined.Build, Blue, "画面缩放",
-                        scaleOptions.find { it.first == state.zeehoScale }?.second ?: "适应（保留比例）",
-                        enabled = !state.outputRunning) { pickingScale = true }
-                    DropdownMenu(pickingScale, onDismissRequest = { pickingScale = false }) {
-                        scaleOptions.forEach { (mode, label) ->
-                            DropdownMenuItem(text = { Text(label) }, onClick = {
-                                service.selectZeehoScale(mode)
-                                pickingScale = false
-                            })
-                        }
-                    }
-                }
-            }
             Rule()
             Setting(Icons.Outlined.Build, Gray, "显示区域", enabled = !state.outputRunning) { editingArea = true }
             Rule()
             Setting(Icons.Outlined.CheckCircle, Blue, state.connection)
-            if (!state.connected && !state.connecting) {
+            if (!state.connected && !state.connecting && !state.model.usesEasyConnBle) {
                 Rule()
                 Setting(Icons.Outlined.Search, Blue, "扫描仪表", onClick = ::scan)
                 Rule()
@@ -1042,7 +1177,7 @@ class MainActivity : ComponentActivity() {
                 if (state.model.supportsAp) {
                     Rule()
                     Setting(Icons.Outlined.Share, Indigo, "使用当前 Wi-Fi 热点（AP）") {
-                        if (state.model.isShouqu &&
+                        if (state.model.usesNamedAp &&
                             checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
                             instrumentHotspotPermission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
                         } else service.connectInstrumentAp()
@@ -1069,15 +1204,38 @@ class MainActivity : ComponentActivity() {
                 Setting(Icons.Outlined.Close, Red, "断开仪表", onClick = service::disconnect)
             }
         }
+        if (state.model.usesThinkerRide) ThinkerRideDashboard(service, state)
+        if (state.model.usesEasyConnBle) EasyConnBleDashboard(service, state)
         Group("投屏") {
             Text(state.output, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
             Rule()
-            Setting(Icons.Outlined.PlayArrow, Orange, "打开自动投屏", "打开 CarWithin 或调用 carwithin://start 时自动启动", trailing = {
-                Switch(state.autoStart, onCheckedChange = { enabled ->
-                    autoStartSuppressed = !enabled
-                    service.setAutoStart(enabled)
-                })
+            Setting(Icons.Outlined.PlayArrow, Green, "打开自动投屏（蓝牙/热点联动）", trailing = {
+                Switch(state.autoStart, onCheckedChange = service::setAutoStart)
             })
+            if (state.model.isZeeho) {
+                Rule()
+                val scaleLabel = when (state.zeehoScale) {
+                    1 -> "满屏拉伸（无黑边）"
+                    2 -> "满屏裁剪"
+                    else -> "适应（默认）"
+                }
+                Setting(Icons.Outlined.Settings, Indigo, "极核画面缩放", scaleLabel, enabled = !state.outputRunning) {
+                    service.selectZeehoScale((state.zeehoScale + 1) % 3)
+                }
+                Rule()
+                val resOptions = listOf("auto" to "自动", "1280x672" to "1280×672（AE8 满屏）", "1024x600" to "1024×600", "1024x480" to "1024×480", "800x480" to "800×480")
+                val currentResIdx = resOptions.indexOfFirst { it.first == state.zeehoResolution }.coerceAtLeast(0)
+                Setting(Icons.Outlined.Settings, Blue, "极核输出分辨率", resOptions[currentResIdx].second, enabled = !state.outputRunning) {
+                    service.selectZeehoResolution(resOptions[(currentResIdx + 1) % resOptions.size].first)
+                }
+                Rule()
+                val fpsOptions = listOf(0, 20, 25, 30)
+                val currentFpsIdx = fpsOptions.indexOf(state.zeehoFps).coerceAtLeast(0)
+                val fpsLabel = if (state.zeehoFps <= 0) "自动" else "${state.zeehoFps} FPS"
+                Setting(Icons.Outlined.Settings, Orange, "极核输出帧率", fpsLabel, enabled = !state.outputRunning) {
+                    service.selectZeehoFps(fpsOptions[(currentFpsIdx + 1) % fpsOptions.size])
+                }
+            }
             Rule()
             if (state.outputRunning) {
                 Setting(ImageVector.vectorResource(R.drawable.ic_stop_screen), Red, "停止仪表投屏") { service.pauseOutput() }
@@ -1093,6 +1251,79 @@ class MainActivity : ComponentActivity() {
             OutputDisplayAreaDialog(state.model, service.displayArea(state.model), dismiss = { editingArea = false }) {
                 service.saveDisplayArea(state.model, it)
                 editingArea = false
+            }
+        }
+    }
+
+    @Composable
+    private fun ThinkerRideDashboard(service: ProjectionService, state: ProjectionState) {
+        val scan by service.thinkerRideScanner.state.collectAsState()
+        val selected = state.thinkerRideDevice
+        Group("仪表蓝牙") {
+            Text("先扫描并选择自己的仪表蓝牙。开始投屏后，请按仪表提示确认配对，并在连接过程中长按仪表向上键（UP）开启投屏。",
+                Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+            Rule()
+            Setting(Icons.Outlined.CheckCircle, Blue, selected?.name ?: "未选择仪表蓝牙", selected?.address, chevron = false)
+            Rule()
+            Setting(Icons.Outlined.Search, Blue, "扫描仪表蓝牙", enabled = !state.outputRunning && !scan.scanning,
+                onClick = ::scanThinkerRide)
+            if (scan.scanning) {
+                Rule()
+                Setting(Icons.Outlined.Close, Red, "停止蓝牙扫描") { service.thinkerRideScanner.stop() }
+            }
+            if (scan.status.isNotEmpty() && (scan.scanning || scan.devices.isEmpty() || selected == null)) {
+                Text(scan.status, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            scan.devices.filter { it.address != selected?.address }.forEach { device ->
+                Rule()
+                Setting(Icons.Outlined.Share, Indigo, device.name, device.address, enabled = !state.outputRunning) {
+                    service.selectThinkerRideDevice(device)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun EasyConnBleDashboard(service: ProjectionService, state: ProjectionState) {
+        val scan by service.easyConnBleScanner.state.collectAsState()
+        val remembered = state.easyConnBleDevice
+        Group("亿连蓝牙配网") {
+            Text("请关闭手机个人热点、保持 Wi-Fi 与蓝牙开启，并在仪表进入「连接设置 → WIFI连接」二维码页面。点击仪表蓝牙（如 KY055D46）后会自动完成配网并建网。",
+                Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+            if (remembered != null) {
+                Rule()
+                Setting(Icons.Outlined.CheckCircle, Blue,
+                    if (state.connected) "已连接 ${remembered.name}" else "重连 ${remembered.name}",
+                    remembered.address,
+                    enabled = !state.connected && !state.connecting,
+                    chevron = !state.connected && !state.connecting) {
+                    connectEasyConnBle(remembered)
+                }
+            }
+            if (!state.connected && !state.connecting) {
+                Rule()
+                Setting(Icons.Outlined.Search, Blue, "扫描亿连仪表蓝牙", enabled = !scan.scanning) {
+                    scanEasyConnBle(state.showAllP2pDevices)
+                }
+                Rule()
+                Setting(Icons.Outlined.Settings, Gray, "显示全部附近蓝牙设备", trailing = {
+                    Switch(state.showAllP2pDevices, onCheckedChange = service::setShowAllP2pDevices)
+                })
+                if (scan.scanning) {
+                    Rule()
+                    Setting(Icons.Outlined.Close, Red, "停止蓝牙扫描") { service.easyConnBleScanner.stop() }
+                }
+                if (scan.status.isNotEmpty()) {
+                    Text(scan.status, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                scan.devices.forEach { device ->
+                    Rule()
+                    Setting(Icons.Outlined.Share, Indigo, device.name, device.address) {
+                        connectEasyConnBle(device)
+                    }
+                }
             }
         }
     }
@@ -1117,83 +1348,6 @@ class MainActivity : ComponentActivity() {
                     TextButton(onClick = { service.setVehicleLabel(vehicleName); editingVehicle = false }) { Text("保存") }
                 },
                 dismissButton = { TextButton(onClick = { editingVehicle = false }) { Text("取消") } })
-        }
-    }
-
-    @Composable
-    private fun BatterySettings(service: ProjectionService) {
-        val battery by service.xiaoha.state.collectAsState()
-        val gatt by service.bms.state.collectAsState()
-        val config by service.batteryCard.config.collectAsState()
-        var lanbaoCode by remember(service) { mutableStateOf(service.bms.lanbaoCode) }
-        var jbdPassword by remember(service) { mutableStateOf(service.bms.jbdPassword) }
-        Group("保护板与电量计 · 只读") {
-            Setting(Icons.Outlined.Search, Blue, if (gatt.scanning) "停止扫描" else "扫描蓝牙设备") {
-                if (gatt.scanning) service.bms.stopScan() else requestBatteryScan(gatt = true)
-            }
-            gatt.devices.forEach { device ->
-                Rule()
-                Setting(Icons.Outlined.CheckCircle, Indigo, device.label, device.protocol.title) { service.bms.connect(device) }
-            }
-            androidx.compose.material3.OutlinedTextField(lanbaoCode, { value ->
-                lanbaoCode = value.filter { it in '0'..'9' || it in 'A'..'F' || it in 'a'..'f' }.take(12)
-                service.bms.lanbaoCode = lanbaoCode
-            }, modifier = Modifier.fillMaxWidth().padding(16.dp), singleLine = true,
-                label = { Text("蓝宝匹配码") }, supportingText = { Text("6 位数字或 12 位十六进制字符，修改后重新连接。") })
-            androidx.compose.material3.OutlinedTextField(jbdPassword, { value ->
-                jbdPassword = value.filter { it in ' '..'~' }.take(6)
-                service.bms.jbdPassword = jbdPassword
-            }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true,
-                label = { Text("嘉佰达设备密码") }, supportingText = { Text("需要登录的设备可填入原有密码，重新连接后生效。") },
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
-            if (gatt.status.isNotBlank()) Text(gatt.status, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            gatt.reading?.let { reading ->
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    BatteryField.entries.filter { it.available(reading) }.forEach {
-                        Text("${it.title}  ${it.value(reading)}")
-                    }
-                    reading.details.forEach { (title, value) -> Text("$title  $value") }
-                    if (reading.cells.isNotEmpty()) {
-                        Text("单体电压", fontWeight = FontWeight.SemiBold)
-                        reading.cells.chunked(3).forEachIndexed { row, cells ->
-                            Row(Modifier.fillMaxWidth()) {
-                                cells.forEachIndexed { column, volts ->
-                                    val index = row * 3 + column + 1
-                                    val value = volts?.let { String.format(java.util.Locale.ROOT, "%.3f V", it) } ?: "--"
-                                    Text(String.format(java.util.Locale.ROOT, "%02d", index) + "  " + value, Modifier.weight(1f),
-                                        style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if (gatt.connected != null) {
-                Rule()
-                Setting(Icons.Outlined.Close, Red, "断开 ${gatt.connected}") { service.bms.disconnect() }
-            }
-        }
-        Group("小哈电池 · 只读") {
-            Setting(Icons.Outlined.Search, Blue, if (battery.scanning) "停止扫描" else "扫描小哈电量广播") {
-                if (battery.scanning) service.xiaoha.stop()
-                else requestBatteryScan(gatt = false)
-            }
-            if (battery.message.isNotBlank()) Text(battery.message, Modifier.padding(16.dp))
-            battery.readings.forEach { reading ->
-                Rule()
-                Setting(Icons.Outlined.CheckCircle, Indigo, reading.identity,
-                    if (reading.identity == battery.selected) "仪表卡片 · ${reading.percent}%" else "${reading.percent}%") {
-                    service.xiaoha.select(reading.identity)
-                }
-            }
-        }
-        Group("电池卡片") {
-            BatteryCardSettings(config, gatt.reading, service.batteryCard::update)
-        }
-        Group("骑行记录") {
-            val xiaohaId = battery.selected?.takeIf { battery.scanning }
-            BatteryRideSettings(service.batteryHistory, gatt.address ?: xiaohaId?.let { "xiaoha/$it" },
-                gatt.connected ?: xiaohaId, service.state.value.vehicleLabel)
         }
     }
 
@@ -1263,27 +1417,74 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun previewView(context: Context, service: ProjectionService) = PreviewView(context, service, { fullAmapEnabled }) {
+        if (!service.state.value.fullAmapPending) {
+            val state = service.state.value
+            lifecycleScope.launch { openFullAmap(service, state.width, state.height, resumeExisting = true) }
+        }
+    }
+
+    private suspend fun openFullAmap(service: ProjectionService, width: Int, height: Int, resumeExisting: Boolean = false) {
+        if (Build.VERSION.SDK_INT < 29 || !fullAmapEnabled) return
+        val amap = if (resumeExisting) {
+            // The regular launcher brings the map task forward without ending current guidance.
+            packageManager.getLaunchIntentForPackage("com.autonavi.minimap")
+                ?.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED) ?: return
+        } else {
+            Intent(Intent.ACTION_VIEW, Uri.parse("androidamap://rootmap?sourceApplication=CarWithin"))
+                .setPackage("com.autonavi.minimap").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (amap.resolveActivity(packageManager) == null) return
+        val displays = getSystemService(DisplayManager::class.java)
+        val tasks = getSystemService(ActivityManager::class.java)
+        repeat(8) {
+            if (!fullAmapEnabled || !service.state.value.pictureReady) return
+            // OPPO Car+ names its display Mirage_car_display. Xiaomi CarWith uses com.miui.carlink for the
+            // CarLife picture and com.xiaomi.ucar.minimap for a smaller card, which the size check excludes.
+            val target = displays.displays.singleOrNull {
+                it.name in CAR_DISPLAYS && it.mode.physicalWidth == width && it.mode.physicalHeight == height
+            }
+            if (target != null) {
+                val id = target.displayId
+                val opened = runCatching {
+                    check(tasks.isActivityStartAllowedOnDisplay(this, id, amap))
+                    startActivity(amap, ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle())
+                }.isSuccess
+                service.record(when {
+                    !opened -> "系统暂未允许在车机显示屏打开高德手机版"
+                    resumeExisting -> "已在车机画面打开高德手机版"
+                    else -> "已打开高德手机版 · 搜索目的地后选骑行 → 电动车，或摩托车"
+                })
+                return
+            }
+            delay(250)
+        }
+        service.record("未识别到与 CarLife 画面匹配的车机显示屏")
+    }
+
+    /** HyperOS freezes apps a few seconds after screen off unless their battery policy is unrestricted. */
+    private fun isUnrestricted() =
+        getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+
+    private fun openAppDetails() {
+        runCatching {
+            startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null)))
+        }
+    }
+
     override fun onDestroy() {
         if (bound) unbindService(connection)
         super.onDestroy()
     }
 
-    private fun openCarPlus(activity: Activity, service: ProjectionService) {
-        val carPlus = "com.oplus.ocar"
-        val direct = Intent().setComponent(ComponentName(carPlus, "$carPlus.CarlifeActivity"))
-        if (runCatching { activity.startActivity(direct) }.isSuccess) return
-        val menu = packageManager.getLaunchIntentForPackage(carPlus)
-        if (menu != null && runCatching { activity.startActivity(menu) }.isSuccess) {
-            service.record("已打开 Car+，请进入 CarLife 连接界面")
-        } else {
-            service.record("无法直接打开 Car+，请从系统车联界面手动进入 CarLife")
-        }
-    }
+
 }
 
 
 private val Blue = UiColor(0xFF317BE6)
 private val Indigo = UiColor(0xFF584CE2)
+private val CAR_DISPLAYS = setOf("Mirage_car_display", "com.miui.carlink")
 private val Orange = UiColor(0xFFB9500D)
 private val Red = UiColor(0xFFBA3650)
 private val Purple = UiColor(0xFF9E33B7)
@@ -1317,11 +1518,11 @@ internal fun Group(
 }
 
 @Composable
-private fun Rule() = HorizontalDivider(Modifier.padding(start = 65.dp, end = 18.dp),
+internal fun Rule() = HorizontalDivider(Modifier.padding(start = 65.dp, end = 18.dp),
     color = MaterialTheme.colorScheme.outlineVariant)
 
 @Composable
-private fun Setting(
+internal fun Setting(
     icon: ImageVector, accent: UiColor, label: String, detail: String? = null,
     enabled: Boolean = true, external: Boolean = false, trailing: (@Composable () -> Unit)? = null,
     selector: Boolean = false, chevron: Boolean = true, subtitle: String? = null, onClick: (() -> Unit)? = null,
@@ -1361,12 +1562,21 @@ private fun Setting(
     }
 }
 
-private class PreviewView(context: Context, private val service: ProjectionService) :
+private class PreviewView(
+    context: Context,
+    private val service: ProjectionService,
+    private val fullAmapEnabled: () -> Boolean,
+    private val openAmap: () -> Unit,
+) :
     SurfaceView(context), SurfaceHolder.Callback {
     private var surface: android.view.Surface? = null
     private var dragging = false
     private var lastX = 0f
     private var lastY = 0f
+    private var dockDown: Pair<Float, Float>? = null
+    private var gesture = 0
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val ui = Handler(Looper.getMainLooper())
 
     init {
         holder.addCallback(this)
@@ -1381,6 +1591,7 @@ private class PreviewView(context: Context, private val service: ProjectionServi
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        gesture++
         cancelTouch()
         surface?.let(service::detachPreview)
         surface = null
@@ -1389,12 +1600,36 @@ private class PreviewView(context: Context, private val service: ProjectionServi
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                gesture++
+                if (fullAmapEnabled() && width > 0 && height > 0 && service.state.value.pictureReady &&
+                    AmapDock.isInSlot(event.x / width, event.y / height)) {
+                    dockDown = event.x to event.y
+                    parent.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
                 dragging = send(event, MotionEvent.ACTION_DOWN)
                 if (dragging) parent.requestDisallowInterceptTouchEvent(true)
                 return dragging
             }
-            MotionEvent.ACTION_MOVE -> if (dragging) send(event, MotionEvent.ACTION_MOVE)
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_POINTER_DOWN -> {
+                val down = dockDown
+                if (down != null) {
+                    if (event.actionMasked == MotionEvent.ACTION_MOVE &&
+                        abs(event.x - down.first) <= touchSlop && abs(event.y - down.second) <= touchSlop) return true
+                    dockDown = null
+                    dragging = service.touch(MotionEvent.ACTION_DOWN, down.first / width, down.second / height)
+                }
+                if (dragging && event.actionMasked == MotionEvent.ACTION_MOVE) send(event, MotionEvent.ACTION_MOVE)
+            }
             MotionEvent.ACTION_UP -> {
+                val down = dockDown
+                if (down != null) {
+                    dockDown = null
+                    parent.requestDisallowInterceptTouchEvent(false)
+                    handleDockTap(down, event.x, event.y)
+                    performClick()
+                    return true
+                }
                 if (!dragging) return false
                 send(event, MotionEvent.ACTION_UP)
                 dragging = false
@@ -1412,6 +1647,38 @@ private class PreviewView(context: Context, private val service: ProjectionServi
 
     override fun performClick(): Boolean = super.performClick()
 
+    private fun handleDockTap(down: Pair<Float, Float>, x: Float, y: Float) {
+        val startX = down.first / width
+        val startY = down.second / height
+        val endX = x / width
+        val endY = y / height
+        fun forward() {
+            service.touch(MotionEvent.ACTION_DOWN, startX, startY)
+            service.touch(MotionEvent.ACTION_UP, endX, endY)
+        }
+        if (!AmapDock.isInSlot(endX, endY) || abs(x - down.first) > touchSlop || abs(y - down.second) > touchSlop) {
+            forward()
+            return
+        }
+
+        val serial = gesture
+        // Scale the whole video frame first. The decoder buffer size can differ from the view size.
+        val pixels = Bitmap.createBitmap(320, 150, Bitmap.Config.ARGB_8888)
+        try {
+            PixelCopy.request(this, pixels, { result ->
+                val isAmap = result == PixelCopy.SUCCESS && AmapDock.matches(
+                    pixels.getPixel(7, 40), pixels.getPixel(10, 44), pixels.getPixel(12, 46))
+                pixels.recycle()
+                if (gesture == serial && isAttachedToWindow && service.state.value.pictureReady) {
+                    if (isAmap && fullAmapEnabled()) openAmap() else forward()
+                }
+            }, ui)
+        } catch (_: IllegalArgumentException) {
+            pixels.recycle()
+            forward()
+        }
+    }
+
     private fun send(event: MotionEvent, action: Int): Boolean {
         if (width <= 0 || height <= 0) return false
         lastX = (event.x / width).coerceIn(0f, 1f)
@@ -1420,6 +1687,10 @@ private class PreviewView(context: Context, private val service: ProjectionServi
     }
 
     private fun cancelTouch() {
+        if (dockDown != null) {
+            dockDown = null
+            parent?.requestDisallowInterceptTouchEvent(false)
+        }
         if (dragging) {
             service.touch(MotionEvent.ACTION_UP, lastX, lastY)
             parent?.requestDisallowInterceptTouchEvent(false)

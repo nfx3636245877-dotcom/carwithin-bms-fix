@@ -64,11 +64,22 @@ public class ProfileTest {
         StreamProfile ae5i=StreamProfile.zeehoAe5i();
         assertEquals(ae4i,StreamProfile.decode(ae4i.encode()));
         assertTrue(ae4i.acceptsMediaSize(2048,968));
-        assertTrue(ae4i.acceptsMediaSize(1024,484));
         assertFalse(ae4i.acceptsMediaSize(1024,600));
         assertTrue(ae5i.acceptsMediaSize(1024,600));
-        assertTrue(ae5i.acceptsMediaSize(1024,488));
+        assertFalse(ae5i.acceptsMediaSize(1024,488));
         assertTrue(StreamProfile.zeeho62().acceptsMediaSize(1024,488));
+    }
+
+    @Test public void zeehoAe3KeepsNative1600x770(){
+        StreamProfile ae3=StreamProfile.zeehoAe3();
+        assertEquals(1600,ae3.width());
+        assertEquals(770,ae3.height());
+        assertEquals(StreamProfile.Transport.ZEEHO_TCP,ae3.transport());
+        assertTrue(ae3.usesNewZeehoMedia());
+        assertTrue(ae3.acceptsMediaSize(1600,770));
+        assertFalse(ae3.acceptsMediaSize(1024,480));
+        assertTrue(ae3.label().contains("AE3"));
+        assertEquals(ae3,StreamProfile.decode(ae3.encode()));
     }
 
     @Test public void koveFramesCarryEachNalInItsOwnEnvelope() throws Exception {

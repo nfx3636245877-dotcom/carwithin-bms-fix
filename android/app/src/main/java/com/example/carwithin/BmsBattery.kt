@@ -25,28 +25,18 @@ internal enum class ReadOnlyBms(val title: String, val request: ByteArray) {
     val isMeter get() = this in listOf(LANBAO, LUXING, DL)
 
     fun channels(): List<Triple<String, String, String>> = when (this) {
-        ANT -> listOf(
-            Triple("ffe0", "ffe1", "ffe1"),
-            Triple("ffe0", "fff1", "fff2"),
-            Triple("ffe0", "fff3", "fff4"),
-            Triple("ffe0", "fff5", "fff6"),
-            Triple("ffe0", "fff2", "fff2"),
-            Triple("ffe0", "fff4", "fff4"),
-            Triple("ffe0", "fff6", "fff6"),
-            Triple("ffe2", "ffe3", "ffe3"),
-            Triple("ffe4", "ffe5", "ffe5"),
-            Triple("ffe0", "ffe2", "ffe3"),
-            Triple("ffe0", "ffe3", "ffe2"),
-            Triple("ffe0", "ffe4", "ffe5"),
-            Triple("ffe0", "ffe5", "ffe4"),
-        )
         JBD -> listOf(Triple("ff00", "ff02", "ff01"), Triple("ffe0", "ffe1", "ffe1"))
         LANBAO, LUXING -> listOf(Triple("ffe0", "ffe2", "ffe1"))
         DL -> listOf(Triple("ffe0", "ffe1", "ffe2"))
         YANYANG -> listOf(Triple("ffe0", "ffe2", "ffe1"), Triple("ffe0", "ffe1", "ffe1"),
             Triple("fee9", "d44bc439-abfd-45a2-b575-925416129600", "fee1"),
             Triple("fee9", "8ec90001-f315-4f60-9fb8-838830daea50", "8ec90002-f315-4f60-9fb8-838830daea50"))
-        else -> listOf(Triple("ffe0", "ffe1", "ffe1"))
+        else -> listOf(
+            Triple("ffe0", "ffe1", "ffe1"),
+            Triple("ffe0", "fff1", "fff2"),
+            Triple("ffe0", "fff3", "fff4"),
+            Triple("ffe0", "fff5", "fff6"),
+        )
     }
 
     fun decode(packet: ByteArray, jkVersion: Int = 0): BmsReading? {
@@ -65,7 +55,18 @@ internal enum class ReadOnlyBms(val title: String, val request: ByteArray) {
                     be(8) * factor, be(10) * factor,
                     temperature = (0 until u(26)).map { be(27 + it * 2) }.filter { it in 2231..4731 }
                         .maxOrNull()?.let { (it - 2731) / 10.0 },
-                    details = mapOf("循环次数" to be(12).toString(), "串数" to u(25).toString()))
+                    details = buildMap {
+                        put("循环次数", be(12).toString())
+                        put("串数", u(25).toString())
+                        put("保护状态", "0x%04X".format(java.util.Locale.ROOT, be(20)))
+                        put("均衡位", "%08X".format(java.util.Locale.ROOT, be(16) or (be(18) shl 16)))
+                        put("MOS", "充电 ${if (u(24) and 1 != 0) "开" else "关"} / 放电 ${if (u(24) and 2 != 0) "开" else "关"}")
+                        val date = be(14)
+                        val month = (date ushr 5) and 15
+                        val day = date and 31
+                        if (month in 1..12 && day in 1..31)
+                            put("生产日期", "%04d-%02d-%02d".format(java.util.Locale.ROOT, 2000 + (date ushr 9), month, day))
+                    }, hasAlarm = be(20) != 0)
             }
             JK -> {
                 if (jkVersion == 0 || !validJk(packet) || u(4) != 2) return null
@@ -104,6 +105,12 @@ internal enum class ReadOnlyBms(val title: String, val request: ByteArray) {
                 val core = 34 + 2 * (temps + cells)
                 if (temps > 16 || cells !in 1..64 || core + 70 > packet.size - 2 ||
                     le(core + 8) > 100 || le(core + 4) == 0) return null
+                fun bits(offset: Int) = (0 until 8).fold(0UL) { value, index ->
+                    value or (u(offset + index).toULong() shl (index * 8))
+                }
+                val protection = bits(10)
+                val warnings = bits(18)
+                val alarm = warnings and antOperatingMask.inv()
                 fun cap(offset: Int) = (le(offset).toLong() + (le(offset + 2).toLong() shl 16)) / 1_000_000.0
                 BmsReading(le(core + 8), le(core + 4) / 100.0, le(core + 6).toShort() / 10.0,
                     cap(core + 20), cap(core + 16),
@@ -113,12 +120,23 @@ internal enum class ReadOnlyBms(val title: String, val request: ByteArray) {
                     },
                     temperature = (0 until temps).map { le(34 + cells * 2 + it * 2).toShort().toInt() }
                         .filter { it != -40 && it in -50..200 }.maxOrNull()?.toDouble(),
-                    power = le(core + 28) or (le(core + 30) shl 16))
+                    power = le(core + 28) or (le(core + 30) shl 16),
+                    details = buildMap {
+                        put("保护状态", "0x" + protection.toString(16).uppercase(java.util.Locale.ROOT))
+                        put("告警位", "0x" + alarm.toString(16).uppercase(java.util.Locale.ROOT))
+                        put("工作状态码", u(7).toString())
+                        le(core + 10).takeIf { it <= 100 }?.let { put("电池健康度", "$it%") }
+                        le(core).toShort().toInt().takeIf { it != -40 && it in -50..200 }
+                            ?.let { put("MOS 温度", "$it °C") }
+                    }, hasAlarm = protection != 0UL || alarm != 0UL)
             }
             else -> null
         }
     }
 }
+
+private val antOperatingMask = ((17..30).toList() + listOf(35, 36, 37, 39, 40, 41, 42, 45, 48, 50, 51, 52))
+    .fold(0UL) { mask, bit -> mask or (1UL shl bit) }
 
 private fun validJk(packet: ByteArray): Boolean =
     packet.size == 300 && packet[0] == 0x55.toByte() && packet[1] == 0xaa.toByte() &&
@@ -132,7 +150,8 @@ private fun jkRead(command: Int) = ByteArray(20).apply {
 
 internal data class BmsReading(val percent: Int?, val volts: Double?, val amps: Double?, val remaining: Double?,
     val capacity: Double?, val cells: List<Double?> = emptyList(), val temperature: Double? = null,
-    val power: Int? = null, val delta: Double? = null, val details: Map<String, String> = emptyMap()) {
+    val power: Int? = null, val delta: Double? = null, val details: Map<String, String> = emptyMap(),
+    val hasAlarm: Boolean = false) {
     val cellDelta get() = delta ?: cells.filterNotNull().let { values ->
         if (values.size >= 2) values.max() - values.min() else null
     }
@@ -166,9 +185,6 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
     private var protocol: ReadOnlyBms? = null
     private var write: BluetoothGattCharacteristic? = null
     private var notify: BluetoothGattCharacteristic? = null
-    private var candidateChannels: List<Pair<BluetoothGattCharacteristic, BluetoothGattCharacteristic>> = emptyList()
-    private var candidateIndex = 0
-    private var channelStartedAt = 0L
     private var session: BmsReadSession? = null
     private val prefs = context.getSharedPreferences("bms_devices", Context.MODE_PRIVATE)
     var lanbaoCode: String
@@ -176,6 +192,7 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
         set(value) { if (value.isEmpty() || value.matches(Regex("[0-9]{6}|[0-9a-fA-F]{12}")))
             prefs.edit().putString("lanbao_match", value).apply() }
     var jbdPassword = ""
+    var jbdMac = ""
     private var buffer = ByteArray(0)
     private var lastReading = 0L
     private var jkVersion = 0
@@ -206,13 +223,7 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
                     connection.writeCharacteristic(target)
                 }
             }
-            if (lastReading == 0L && candidateChannels.size > 1 && channelStartedAt > 0L &&
-                SystemClock.elapsedRealtime() - channelStartedAt >= 5000L && candidateIndex + 1 < candidateChannels.size) {
-                candidateIndex += 1
-                subscribeCandidateChannel(connection)
-                return
-            }
-            if (SystemClock.elapsedRealtime() - lastReading >= 12000) {
+            if (SystemClock.elapsedRealtime() - lastReading >= 5000) {
                 mutable.value = mutable.value.copy(reading = null, status = (session as? JbdBmsSession)?.error ?: "等待有效电池数据")
                 overlay(null)
             }
@@ -220,9 +231,13 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
         }
     }
 
-    fun start() {
+    fun start(onDevice: ((BmsDevice) -> Unit)? = null) {
         if (scan != null) return
-        val scanner = runCatching { adapter?.bluetoothLeScanner }.getOrNull() ?: return
+        val scanner = runCatching { adapter?.bluetoothLeScanner }.getOrNull()
+        if (scanner == null) {
+            mutable.value = mutable.value.copy(status = "请先开启蓝牙")
+            return
+        }
         val callback = object : ScanCallback() {
             override fun onScanResult(type: Int, result: ScanResult) {
                 val name = result.scanRecord?.deviceName.orEmpty()
@@ -249,6 +264,7 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
                     if (scan !== this || mutable.value.devices.any { it.device.address == result.device.address }) return@post
                     val candidate = BmsDevice(result.device, name.ifBlank { kind.title }, kind)
                     mutable.value = mutable.value.copy(devices = (mutable.value.devices + candidate).take(24))
+                    onDevice?.invoke(candidate)
                 }
             }
             override fun onScanFailed(error: Int) { main.post { if (scan === this) { stopScan(); mutable.value = mutable.value.copy(status = "扫描失败（$error）") } } }
@@ -275,7 +291,7 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
         session = try {
             when {
                 selection.protocol == ReadOnlyBms.DL -> DlBmsSession()
-                selection.protocol == ReadOnlyBms.JBD -> JbdBmsSession(jbdPassword)
+                selection.protocol == ReadOnlyBms.JBD -> JbdBmsSession(jbdPassword, jbdMac)
                 selection.protocol.hasSession -> MeterBmsSession(selection.protocol, lanbaoCode)
                 else -> null
             }
@@ -312,41 +328,37 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
             main.post {
                 if (link !== gatt) return@post
                 if (status != BluetoothGatt.GATT_SUCCESS) { disconnect("服务发现失败"); return@post }
-                val discovered = protocol?.channels().orEmpty().mapNotNull { (service, tx, rx) ->
-                    val group = link.getService(uuid(service)) ?: return@mapNotNull null
-                    val sender = group.getCharacteristic(uuid(tx)) ?: return@mapNotNull null
-                    val receiver = group.getCharacteristic(uuid(rx)) ?: return@mapNotNull null
+                val channel = protocol?.channels()?.firstNotNullOfOrNull { (service, tx, rx) ->
+                    val group = link.getService(uuid(service)) ?: return@firstNotNullOfOrNull null
+                    val sender = group.getCharacteristic(uuid(tx)) ?: return@firstNotNullOfOrNull null
+                    val receiver = group.getCharacteristic(uuid(rx)) ?: return@firstNotNullOfOrNull null
                     if (sender.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) == 0 ||
                         receiver.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE) == 0)
-                        return@mapNotNull null
+                        return@firstNotNullOfOrNull null
                     sender to receiver
-                }.distinctBy { (tx, rx) -> "${tx.uuid}:${rx.uuid}" }
-                val preferBackup = protocol == ReadOnlyBms.ANT &&
-                    mutable.value.connected.orEmpty().uppercase(java.util.Locale.ROOT).startsWith("ANT@")
-                candidateChannels = if (preferBackup) {
-                    val backup = discovered.filter { it.first.uuid.toString().startsWith("0000fff", ignoreCase = true) }
-                    val rest = discovered.filterNot { it.first.uuid.toString().startsWith("0000fff", ignoreCase = true) }
-                    backup + rest
-                } else discovered
-                candidateIndex = 0
-                if (candidateChannels.isEmpty()) {
+                }
+                val tx = channel?.first
+                val rx = channel?.second
+                val cccd = rx?.getDescriptor(uuid("2902"))
+                if (tx == null || rx == null || cccd == null || !link.setCharacteristicNotification(rx, true)) {
                     disconnect("未找到对应的只读电池通道")
                     return@post
                 }
-                subscribeCandidateChannel(link)
+                write = tx
+                notify = rx
+                val flags = if (rx.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0)
+                    BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                val sent = if (android.os.Build.VERSION.SDK_INT >= 33) link.writeDescriptor(cccd, flags) == BluetoothStatusCodes.SUCCESS
+                else { cccd.value = flags; link.writeDescriptor(cccd) }
+                if (!sent) disconnect("无法订阅电池数据")
             }
         }
         override fun onDescriptorWrite(link: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             main.post {
                 if (link !== gatt) return@post
-                if (status != BluetoothGatt.GATT_SUCCESS) {
-                    if (candidateIndex + 1 < candidateChannels.size) {
-                        candidateIndex += 1
-                        subscribeCandidateChannel(link)
-                    } else disconnect("订阅电池数据失败")
-                } else {
+                if (status != BluetoothGatt.GATT_SUCCESS) disconnect("订阅电池数据失败")
+                else {
                     main.removeCallbacks(timeout)
-                    channelStartedAt = SystemClock.elapsedRealtime()
                     mutable.value = mutable.value.copy(status = "等待读数")
                     poll.run()
                 }
@@ -418,39 +430,6 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
         overlay(reading)
     }
 
-    private fun subscribeCandidateChannel(link: BluetoothGatt) {
-        main.removeCallbacks(poll)
-        if (candidateIndex !in candidateChannels.indices) {
-            disconnect("所有候选通道均未收到有效电池数据")
-            return
-        }
-        val (tx, rx) = candidateChannels[candidateIndex]
-        notify?.let { prev -> if (prev !== rx) runCatching { link.setCharacteristicNotification(prev, false) } }
-        val cccd = rx.getDescriptor(uuid("2902"))
-        if (cccd == null || !link.setCharacteristicNotification(rx, true)) {
-            if (candidateIndex + 1 < candidateChannels.size) {
-                candidateIndex += 1
-                subscribeCandidateChannel(link)
-            } else disconnect("未找到对应的只读电池通道")
-            return
-        }
-        write = tx
-        notify = rx
-        buffer = ByteArray(0)
-        channelStartedAt = SystemClock.elapsedRealtime()
-        mutable.value = mutable.value.copy(status = "订阅通道 ${candidateIndex + 1}/${candidateChannels.size}")
-        val flags = if (rx.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0)
-            BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
-        val sent = if (android.os.Build.VERSION.SDK_INT >= 33) link.writeDescriptor(cccd, flags) == BluetoothStatusCodes.SUCCESS
-        else { cccd.value = flags; link.writeDescriptor(cccd) }
-        if (!sent) {
-            if (candidateIndex + 1 < candidateChannels.size) {
-                candidateIndex += 1
-                subscribeCandidateChannel(link)
-            } else disconnect("无法订阅电池数据")
-        }
-    }
-
     fun disconnect(message: String = "") {
         main.removeCallbacks(timeout)
         main.removeCallbacks(poll)
@@ -460,9 +439,6 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
         if (write != null) overlay(null)
         write = null
         notify = null
-        candidateChannels = emptyList()
-        candidateIndex = 0
-        channelStartedAt = 0L
         session?.close()
         session = null
         protocol = null

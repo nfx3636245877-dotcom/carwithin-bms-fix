@@ -2656,8 +2656,16 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         beginBikeWakeupWindow()
         probeInstrumentAutoStart()
     }
+    private var zeehoNeedsReconnect: Bool {
+        guard running, outputMode.zeehoProfile != nil else { return false }
+        let text = zeehoStatus.text ?? ""
+        return text.contains("失败") || text.contains("超时") || text.contains("自动重连")
+    }
     private func handleBikeDeparted(_ name: String) {
         endBikeWakeupWindow()
+        instrumentAutoStartSuppressed = nil
+        instrumentAutoStartFailedLocalIP = nil
+        instrumentAutoStartFailedAttempts = 0
         bikeDepartureStopWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, !BikeProximityWakeup.shared.isConnected else { return }
@@ -2670,16 +2678,15 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
     private func beginBikeWakeupWindow() {
         endBikeWakeupWindow()
-        bikeWakeupDeadline = ProcessInfo.processInfo.systemUptime + 25
+        bikeWakeupDeadline = ProcessInfo.processInfo.systemUptime + 45
         if bikeWakeupBackgroundTask == .invalid {
             bikeWakeupBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "BikeProximityWakeup") { [weak self] in
                 self?.endBikeWakeupWindow()
             }
         }
-        bikeWakeupTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+        bikeWakeupTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             guard let self else { return }
-            let needsZeehoReconnect = self.running && self.outputMode.zeehoProfile != nil &&
-                ((self.zeehoStatus.text ?? "").contains("失败") || (self.zeehoStatus.text ?? "").contains("超时"))
+            let needsZeehoReconnect = self.zeehoNeedsReconnect
             if (self.running && !needsZeehoReconnect) || ProcessInfo.processInfo.systemUptime >= self.bikeWakeupDeadline {
                 self.endBikeWakeupWindow()
                 return
@@ -2719,8 +2726,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             instrumentAutoStartFailedAttempts = 0
         }
         let isActive = UIApplication.shared.applicationState == .active
-        let needsZeehoReconnect = running && outputMode.zeehoProfile != nil &&
-            ((zeehoStatus.text ?? "").contains("失败") || (zeehoStatus.text ?? "").contains("超时"))
+        let needsZeehoReconnect = zeehoNeedsReconnect
         let canTriggerInBackground = backgroundResidency.isActive || bikeWakeupTimer != nil || (needsZeehoReconnect && keepAliveSwitch.isOn)
         guard instrumentAutoStartSwitch.isOn, !instrumentAutoStartProbing,
               (!running || needsZeehoReconnect), !waitingForNetwork,
@@ -2728,7 +2734,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
               (isActive && presentedViewController == nil) || canTriggerInBackground,
               let endpoint = instrumentAutoStartEndpoint(),
               (needsZeehoReconnect || endpoint.key != instrumentAutoStartSuppressed) else { return }
-        if !needsZeehoReconnect,
+        if !needsZeehoReconnect, bikeWakeupTimer == nil,
            instrumentAutoStartFailedLocalIP == endpoint.local,
            instrumentAutoStartFailedAttempts >= 3 {
             return
@@ -2761,15 +2767,16 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 guard let self else { return }
                 self.instrumentAutoStartProbing = false
                 let activeNow = UIApplication.shared.applicationState == .active
-                let stillNeedsReconnect = self.running && self.outputMode.zeehoProfile != nil &&
-                    ((self.zeehoStatus.text ?? "").contains("失败") || (self.zeehoStatus.text ?? "").contains("超时"))
+                let stillNeedsReconnect = self.zeehoNeedsReconnect
                 let allowBgNow = self.backgroundResidency.isActive || self.bikeWakeupTimer != nil || (stillNeedsReconnect && self.keepAliveSwitch.isOn)
                 if !verified {
-                    if self.instrumentAutoStartFailedLocalIP == endpoint.local {
-                        self.instrumentAutoStartFailedAttempts += 1
-                    } else {
-                        self.instrumentAutoStartFailedLocalIP = endpoint.local
-                        self.instrumentAutoStartFailedAttempts = 1
+                    if self.bikeWakeupTimer == nil {
+                        if self.instrumentAutoStartFailedLocalIP == endpoint.local {
+                            self.instrumentAutoStartFailedAttempts += 1
+                        } else {
+                            self.instrumentAutoStartFailedLocalIP = endpoint.local
+                            self.instrumentAutoStartFailedAttempts = 1
+                        }
                     }
                     return
                 }

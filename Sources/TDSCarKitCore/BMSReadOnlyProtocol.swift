@@ -8,6 +8,8 @@ public final class BMSReadOnlyProtocol {
     public internal(set) var error: String?
     var ant = ANTBMSProtocol()
     private var antProbe: ANTBMSProtocol.Format = .modern
+    private var antModernSeen = false
+    private var antModernMisses = 0
     private var dl: BMSDLSession?
     var buffer: [UInt8] = []
     var pending: Int?
@@ -90,11 +92,18 @@ public final class BMSReadOnlyProtocol {
               !(family == .ant && now - lastFragment < 1.5 && now - sentAt < 6),
               !(family == .yanyang && !buffer.isEmpty && now - lastFragment < 3 && now - sentAt < 10) else { return }
         pending = nil; buffer.removeAll()
-        if family == .ant && ant.format != nil { ant.resetBuffer() }
+        if family == .ant { ant.resetBuffer() }
         error = "\(family.shortName) 读取超时"
         switch family {
         case .ant where ant.format == nil:
-            antProbe = antProbe == .modern ? .legacy : .modern
+            if antModernSeen {
+                antProbe = .modern
+            } else if antProbe == .modern {
+                antModernMisses += 1
+                if antModernMisses >= 2 { antProbe = .legacy; antModernMisses = 0 }
+            } else {
+                antProbe = .modern
+            }
         case .yanyang:
             if yyLayout == 0 {
                 if command == 63 { yyProbe += 1 }
@@ -207,7 +216,15 @@ public final class BMSReadOnlyProtocol {
             let result = dl.append(data, now: now); error = dl.error; halted = dl.halted; return result
         }
         if family == .ant {
-            if !data.isEmpty { lastFragment = now }
+            if !data.isEmpty {
+                lastFragment = now
+                if !antModernSeen {
+                    let b = [UInt8](data)
+                    for i in 0..<max(0, b.count - 1) where b[i] == 0x7e && (b[i + 1] == 0xa1 || b[i + 1] == 0xc1) {
+                        antModernSeen = true; break
+                    }
+                }
+            }
             let result = ant.append(data)
             if !result.isEmpty { pending = nil; error = nil }
             return result

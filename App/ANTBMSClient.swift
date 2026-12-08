@@ -395,7 +395,14 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private func nextChannel() {
         guard let item=peripheral,item.state == .connected else{return}
         linkIndex += 1
-        guard links.indices.contains(linkIndex) else{failConnection("所有候选通道均未收到有效 \(selectedFamily.shortName) 数据，请核对板型、登录信息或结束其他 App 连接", phase: .needsFamily);return}
+        guard links.indices.contains(linkIndex) else {
+            let phase: BMSConnectionPhase = lastReadingUptime != nil ? .reconnecting : .needsFamily
+            let msg = lastReadingUptime != nil
+                ? "蚂蚁 BMS 恢复超时，正在重新连接…"
+                : "所有候选通道均未收到有效 \(selectedFamily.shortName) 数据，请核对板型、登录信息或结束其他 App 连接"
+            failConnection(msg, phase: phase)
+            return
+        }
         let next = links[linkIndex]
         if let reader, reader !== next.reader, reader.isNotifying {
             item.setNotifyValue(false, for: reader)
@@ -546,7 +553,8 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private func scheduleReconnect(){
         guard enabled,automaticReconnect,selectedID != nil,reconnectWork==nil,central?.state == .poweredOn else{return}
         let retry=DispatchWorkItem{[weak self] in guard let self else{return};self.reconnectWork=nil;self.connectRememberedOrScan()}
-        reconnectWork=retry;DispatchQueue.main.asyncAfter(deadline:.now()+retryDelay,execute:retry);retryDelay=min(8,retryDelay*1.5)
+        let maxDelay: TimeInterval = lastReadingUptime != nil ? 3.0 : 8.0
+        reconnectWork=retry;DispatchQueue.main.asyncAfter(deadline:.now()+min(retryDelay, maxDelay),execute:retry);retryDelay=min(maxDelay,retryDelay*1.5)
     }
     private func update(_ message:String, phase: BMSConnectionPhase? = nil) {
         if let phase { self.phase = phase }

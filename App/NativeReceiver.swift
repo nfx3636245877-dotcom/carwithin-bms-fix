@@ -157,6 +157,58 @@ final class NativeReceiver {
         }
     }
 
+    private var activeConfiguration: ReceiverConfiguration?
+    private var customDashboardActive = false
+
+    func setCustomDashboardActive(_ active: Bool) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let changed = self.customDashboardActive != active
+            self.customDashboardActive = active
+            if changed && !active {
+                self.requestKeyFrameOnQueue(reason: "切回 CarPlay 画面")
+            }
+        }
+    }
+
+    func appendCustomDashboardFrame(_ data: Data, keyframe: Bool) {
+        queue.async { [weak self] in
+            guard let self, self.customDashboardActive, let configuration = self.activeConfiguration else { return }
+            self.videoOutput.append(data, codec: .h264)
+            if configuration.zeehoAddress != nil {
+                if configuration.zeehoProfile == .zeeho62 { self.zeeho62.append(data, codec: .h264, keyframe: keyframe) }
+                else { self.zeeho.append(data, codec: .h264, keyframe: keyframe) }
+            }
+            if configuration.ninebotAddress != nil { self.ninebot.append(data, codec: .h264, keyframe: keyframe) }
+            if let profile = configuration.motorcycleProfile {
+                if profile.transport == .kove800XEY { self.kove800XEY.append(data, codec: .h264, keyframe: keyframe) }
+                else if profile.transport == .kove24 { self.kove24.append(data, codec: .h264, keyframe: keyframe) }
+                else if profile.transport == .easyConn { self.motorcyclePXC.append(data, codec: .h264, keyframe: keyframe) }
+                else { self.motorcycle.append(data, codec: .h264, keyframe: keyframe) }
+            }
+            if let cfmoto = configuration.cfmotoProfile {
+                let output = cfmoto == .sixInch ? self.cfmoto62 : self.cfmoto5
+                output.append(data, codec: .h264, keyframe: keyframe)
+            }
+            if configuration.eylinkProfile != nil { self.eylink.append(data, codec: .h264, keyframe: keyframe) }
+            if configuration.tailingAddress != nil { self.tailing.append(data, codec: .h264) }
+            if configuration.tailingSevenAddress != nil { self.tailingSeven.append(data, codec: .h264) }
+            if configuration.zxmotoAddress != nil { self.zxmoto.append(data, codec: .h264, keyframe: keyframe) }
+            if configuration.carLifeEnabled { self.carLife.append(data, codec: .h264) }
+            if configuration.carLinkRelayAddress != nil { self.carLink.append(data, codec: .h264) }
+            guard self.localVideoEnabled else { return }
+            if self.localInFlight < self.maximumLocalInFlight {
+                self.localInFlight += 1
+                DispatchQueue.main.async { [weak self] in
+                    self?.onVideo?(data, .h264)
+                    self?.queue.async { [weak self] in
+                        if let self { self.localInFlight = max(0, self.localInFlight - 1) }
+                    }
+                }
+            }
+        }
+    }
+
     func ninebotNavigationConfirmed() {
         queue.async { [weak self] in self?.ninebot.navigationConfirmed() }
     }
@@ -167,6 +219,7 @@ final class NativeReceiver {
         queue.async { [weak self] in
             guard let self else { return }
             self.stopOnQueue()
+            self.activeConfiguration = configuration
             self.usesKoveVideoLifecycle = configuration.motorcycleProfile?.transport == .kove450RRH264
             self.videoOutput.onLog = { [weak self] in self?.log($0) }
             self.videoOutput.onAirPlayReady = { [weak self] id in
@@ -651,6 +704,7 @@ final class NativeReceiver {
         for connection in connections.values { connection.cancel() }
         connections.removeAll()
         sessions.values.forEach { $0.media?.stop() }; sessions.removeAll()
+        activeConfiguration = nil
     }
     private final class SessionState {
         let verifiedStreams = CarPlayMediaSession.VerifiedMediaStreams()
@@ -790,6 +844,7 @@ final class NativeReceiver {
                         work: ProcessInfo.processInfo.systemUptime - diagnosticArrival) }
                     #endif
                     let keyframe = Self.containsRandomAccess(data, codec: codec)
+                    if self.customDashboardActive { return }
                     if keyframe, !reportedProjectionVideo, let projectionVideoReady {
                         reportedProjectionVideo = true
                         DispatchQueue.main.async { projectionVideoReady() }

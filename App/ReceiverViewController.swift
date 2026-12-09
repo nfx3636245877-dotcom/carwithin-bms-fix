@@ -20,6 +20,17 @@ import Security
 final class ReceiverViewController: UIViewController, CLLocationManagerDelegate {
     private let receiver = NativeReceiver()
     private let antBMS = ANTBMSController()
+    private let customDashboard = CustomDashboardEngine()
+    private let customDashboardCard = UIStackView()
+    private let customDashboardModeControl = UISegmentedControl(items: ["CarPlay 导航", "自定义仪表"])
+    private let customDashboardThemeButton = UIButton(type: .system)
+    private let customDashboardStatus = UILabel()
+    private var customDashboardSize: (width: Int, height: Int) = (1280, 672)
+    private var pickingDashboardWallpaper = false
+    private static let customDashboardModeKey = "customDashboardModeEnabled"
+    private var isCustomDashboardMode: Bool {
+        UserDefaults.standard.bool(forKey: Self.customDashboardModeKey)
+    }
     private let bluetooth = BLEBootstrap()
     private let sameDevice = SameDeviceProbe()
     private let transportProbe = DirectAccessoryTransport()
@@ -977,6 +988,18 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         carLifeCard.addArrangedSubview(carLifeSettings)
         stack.addArrangedSubview(carLifeCard)
 
+        configureConnectionCard(customDashboardCard, title: "自定义仪表盘", symbol: "gauge.with.needle", color: .systemTeal,
+            instructions: "可在「CarPlay 导航」与「自定义仪表」之间随时一键切换（不断连），自动同步手机 GPS 车速与已连 BMS 电量/电压/功率。",
+            status: customDashboardStatus)
+        customDashboardModeControl.selectedSegmentIndex = isCustomDashboardMode ? 1 : 0
+        customDashboardModeControl.addTarget(self, action: #selector(customDashboardModeChanged), for: .valueChanged)
+        customDashboardCard.addArrangedSubview(customDashboardModeControl)
+        customDashboardThemeButton.configuration = .tinted()
+        customDashboardThemeButton.showsMenuAsPrimaryAction = true
+        customDashboardCard.addArrangedSubview(customDashboardThemeButton)
+        refreshCustomDashboardCard()
+        stack.addArrangedSubview(customDashboardCard)
+
         configureConnectionCard(zeehoCard, title: "极核仪表连接", symbol: "scooter", color: .systemBlue,
             instructions: CWL("先在 CarWithin 点“启动本机 CarPlay”。若仪表没出画，保持 CarWithin 运行，再去极核 APP 打开仪表投屏导航。仪表出画后立刻切回或划掉极核 APP。"), status: zeehoCardStatus)
         let zeehoSettings = UIButton(type: .system)
@@ -1210,8 +1233,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         antBMS.onLiveReading = { [weak self] reading in
             guard let self else { return }
             self.latestProjectionReading = reading
+            self.customDashboard.updateBMS(reading)
+            self.refreshCustomDashboardCard()
             self.refreshProjectionActivity()
         }
+        customDashboard.onEncodedFrame = { [weak self] data, keyframe in
+            self?.receiver.appendCustomDashboardFrame(data, keyframe: keyframe)
+        }
+        customDashboard.onLog = { [weak self] in self?.log($0) }
         antBMS.onLog = { [weak self] in self?.log($0) }
         antBMS.onImage = { [weak self] image, configuration in
             self?.receiver.setBMSOverlay(image, configuration: configuration)
@@ -2312,6 +2341,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 } : nil
             receiver.start(configuration: config, identity: identity, preferredViewer: primaryViewer,
                            requestNinebotNavigation: requestNinebotNavigation)
+            customDashboardSize = (config.width, config.height)
+            syncCustomDashboardPlayback()
             beginVehicleProjection()
             watchStartupAddress(address)
             return
@@ -2348,6 +2379,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
         prepareExternalOutput(configuration: config)
         receiver.start(configuration: config, identity: identity)
+        customDashboardSize = (config.width, config.height)
+        syncCustomDashboardPlayback()
         beginVehicleProjection()
     }
 
@@ -2503,6 +2536,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
         localStartupID = nil
         receiver.onProjectionVideoReady = nil
+        customDashboard.stop()
+        receiver.setCustomDashboardActive(false)
         networkStartupTask?.cancel()
         networkStartupTask = nil
         waitingForNetwork = false
@@ -5148,6 +5183,8 @@ extension ReceiverViewController: UIAdaptivePresentationControllerDelegate {
 
 extension ReceiverViewController: PHPickerViewControllerDelegate {
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        let isWallpaper = pickingDashboardWallpaper
+        pickingDashboardWallpaper = false
         guard let provider = results.first?.itemProvider else {
             picker.dismiss(animated: true)
             return
@@ -5155,7 +5192,102 @@ extension ReceiverViewController: PHPickerViewControllerDelegate {
         let identifier = provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .image) == true }
             ?? UTType.image.identifier
         picker.dismiss(animated: true) { [weak self] in
-            self?.importVehicleIcon(from: provider, typeIdentifier: identifier)
+            if isWallpaper {
+                self?.importDashboardWallpaper(from: provider, typeIdentifier: identifier)
+            } else {
+                self?.importVehicleIcon(from: provider, typeIdentifier: identifier)
+            }
+        }
+    }
+
+    @objc private func customDashboardModeChanged() {
+        let enabled = customDashboardModeControl.selectedSegmentIndex == 1
+        UserDefaults.standard.set(enabled, forKey: Self.customDashboardModeKey)
+        syncCustomDashboardPlayback()
+        refreshCustomDashboardCard()
+        log(enabled ? "已切换至自定义仪表盘画面" : "已切回 CarPlay 导航画面")
+    }
+
+    private func syncCustomDashboardPlayback() {
+        let active = running && isCustomDashboardMode
+        receiver.setCustomDashboardActive(active)
+        if active {
+            customDashboard.start(width: customDashboardSize.width, height: customDashboardSize.height, fps: 25)
+        } else {
+            customDashboard.stop()
+        }
+    }
+
+    private func refreshCustomDashboardCard() {
+        let theme = customDashboard.theme
+        var cfg = customDashboardThemeButton.configuration ?? .tinted()
+        cfg.title = "主题：\(theme.title)"
+        cfg.image = UIImage(systemName: theme.iconName)
+        cfg.imagePadding = 6
+        customDashboardThemeButton.configuration = cfg
+
+        let themeActions = CustomDashboardTheme.allCases.map { item in
+            UIAction(
+                title: item.title,
+                subtitle: item.subtitle,
+                image: UIImage(systemName: item.iconName),
+                state: item == theme ? .on : .off
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.customDashboard.theme = item
+                self.refreshCustomDashboardCard()
+                self.log("自定义仪表主题已切换为：\(item.title)")
+                if item == .wallpaperHUD && !self.customDashboard.hasWallpaper {
+                    self.presentDashboardWallpaperPicker()
+                }
+            }
+        }
+        let wallpaperAction = UIAction(title: "从相册选择背景壁纸", image: UIImage(systemName: "photo")) { [weak self] _ in
+            self?.presentDashboardWallpaperPicker()
+        }
+        let resetTripAction = UIAction(title: "重置本次里程与极速", image: UIImage(systemName: "arrow.counterclockwise")) { [weak self] _ in
+            self?.customDashboard.resetTrip()
+            self?.log("已重置自定义仪表本次里程与极速")
+        }
+        customDashboardThemeButton.menu = UIMenu(title: "自定义仪表主题", children: [
+            UIMenu(options: .displayInline, children: themeActions),
+            UIMenu(options: .displayInline, children: [wallpaperAction, resetTripAction])
+        ])
+
+        let bmsText: String
+        if let r = latestProjectionReading {
+            bmsText = String(format: "BMS %d%% · %.1fV · %dW", r.stateOfCharge, r.voltage, r.power)
+        } else {
+            bmsText = "BMS 未连接（已连时自动显示电量/电压/功率）"
+        }
+        let modeText = isCustomDashboardMode ? "当前画面：自定义仪表（\(theme.title)）" : "当前画面：CarPlay 导航"
+        customDashboardStatus.text = "\(modeText) · \(bmsText)"
+    }
+
+    private func presentDashboardWallpaperPicker() {
+        pickingDashboardWallpaper = true
+        var configuration = PHPickerConfiguration()
+        configuration.filter = .images
+        configuration.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: configuration)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    private func importDashboardWallpaper(from provider: NSItemProvider, typeIdentifier: String) {
+        provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { [weak self] url, _ in
+            let image = url.flatMap { try? Data(contentsOf: $0) }.flatMap(UIImage.init(data:))
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard let image else {
+                    self.alert(CWL("无法读取图片"), CWL("请选择另一张照片再试。"))
+                    return
+                }
+                self.customDashboard.setWallpaper(image)
+                self.customDashboard.theme = .wallpaperHUD
+                self.refreshCustomDashboardCard()
+                self.log("已更新自定义仪表背景壁纸")
+            }
         }
     }
 

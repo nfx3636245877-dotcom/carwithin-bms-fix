@@ -45,6 +45,15 @@ jobs:
                       print("Extracted:", name)
           PY
           rm -f /tmp/official.ipa
+          # Stage NinebotDash v1.7.0 (GPL-3.0) theme engine & assets as a local Swift Package
+          rm -rf Vendor/NinebotDash
+          mkdir -p Vendor/NinebotDash
+          curl -fL "https://github.com/zyfzsi/NinebotDash/archive/refs/tags/v1.7.0.tar.gz" -o /tmp/ninebotdash.tar.gz
+          tar -xzf /tmp/ninebotdash.tar.gz --strip-components=1 -C Vendor/NinebotDash
+          rm -f /tmp/ninebotdash.tar.gz
+          if [ -f Vendor/NinebotDash/NOTICE ]; then
+            cp Vendor/NinebotDash/NOTICE App/NinebotDash-NOTICE.txt
+          fi
           TDS_BUNDLE_IDENTIFIER=com.hanlinzhou.SameDeviceCarPlayPoC python3 Tools/generate_project.py
 
       - name: Build unsigned Release IPA
@@ -80,22 +89,21 @@ jobs:
         run: |
           set -euo pipefail
           TAG="v${APP_VER}-bms-fix"
-          TITLE="CarWithin ${TAG}（自定义仪表盘 + 1.1.1 握手加速 + 蓝牙近车唤醒 + BMS 修复）"
+          TITLE="CarWithin ${TAG}（完整移植 NinebotDash 1.7.0 全 31 套主题 + 蓝牙近车唤醒 + BMS 修复）"
           cat <<'EOF' > /tmp/release-notes.md
-          基于原作者 @xmz28 开源项目 [xmz28/CarWithin](https://github.com/xmz28/CarWithin)，融合上游 `v1.1.0`/`v1.1.1` 核心优化，新增 NinebotDash 风格自定义主题仪表盘、零耗电蓝牙近车自动唤醒与全系 BMS 稳定性修复。
+          基于原作者 @xmz28 开源项目 [xmz28/CarWithin](https://github.com/xmz28/CarWithin)（GPL-3.0-or-later），并完整集成原作者 @Fancy 开源项目 [zyfzsi/NinebotDash](https://github.com/zyfzsi/NinebotDash) `v1.7.0`（GPL-3.0-only，保留完整 NOTICE 声明）的全套 31 款仪表盘主题引擎与高清素材。
 
-          > 原仓库地址：https://github.com/xmz28/CarWithin （原作者：@xmz28）
+          > 原仓库地址：https://github.com/xmz28/CarWithin · https://github.com/zyfzsi/NinebotDash
 
-          ### 本版亮点（`v2.1.8-bms-fix`）
-          1. **新增自定义主题仪表盘（CarPlay ↔ 仪表盘随时一键秒切不断连）**：
-             - 内置 4 套自适应全屏主题：**赛博霓虹**、**极简赛道**、**机械指针**、**壁纸仪表**（支持相册自选任意壁纸）；
-             - 实时同步手机 GPS 车速 / 里程 / 极速峰值 / 纵向 G 值，自动联动 CarWithin 已连蓝牙 BMS（蚂蚁 ANT / 电岭等）的剩余电量、电压、功率、电流与温度。
-          2. **同步上游 `v1.1.0`/`v1.1.1` 启动加速与体验修复**：
-             - 同步 `SameDeviceProbe` `controlVerified` + `receivedVideo` 握手加速，避免半死连接卡等，起投出画更快；
-             - 同步画中画销毁修复与「由 iPhone 输出声音」音源自由切换（控制中心与设置页均可切换 iPhone / 车机 / 头盔蓝牙耳机）。
-          3. **零耗电蓝牙近车自动唤醒与极核骑行稳定性加固**：
-             - 绑定车辆蓝牙后，车机开机/重启自动唤醒起投，熄火离车 15 秒自动停止；
-             - 极核 AE8 `1280×672` 满屏、骑行中断线自动重连、ANT BMS 30 秒超时防卡死与自动恢复。
+          ### 本版亮点（`v2.1.9-bms-fix`）
+          1. **完整移植 NinebotDash `v1.7.0` 全 31 套官方 + 社区主题（CarPlay ↔ 自定义仪表随时秒切不断连）**：
+             - 包含 **自由高达 · X10A**、**流萤**、**极光弦澜**、**脉冲档域**、**大鱼**、**哈基米**、**六星**、**明日香**、**赛博竞速**、**虚拟座舱**、**曲速隧道** 等全部 16 套官方主题 + 15 套社区主题及全部内置高清贴图与字体；
+             - 首页卡片内置 **实时动态预览图** + **「模拟骑行」开关** + **单主题自定义相册壁纸**；
+             - 实时同步手机 GPS 车速 / 里程 / 极速 / G 值，并自动联动 CarWithin 已连蓝牙 BMS（蚂蚁 ANT / 电岭等全系）的电量、电压与实时功率。
+          2. **完整保留全部 CarWithin 增强特性**：
+             - 上游 `v1.1.0`/`v1.1.1` 启动握手加速与音源自由切换；
+             - 零耗电蓝牙近车自动唤醒与离车自动停止；
+             - 极核 AE8 `1280×672` 满屏、骑行中断线自愈、ANT BMS 30 秒超时修复。
 
           ### 安装方式
           - 下载下方 `.ipa` 文件，用 `iloader` / `SideStore` / `Sideloadly` / 全能签 / 巨魔等工具自行签名安装（支持 iOS 16.0+）。

@@ -22,7 +22,7 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
     private let renderer = DashboardRenderer()
     private let wallpaperStore = CustomWallpaperStore()
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
-    private let demoGenerator = DemoTelemetryGenerator()
+    private let demoGenerator = DemoRideSimulator()
 
     private var themeStorage: DashboardTheme
     private var demoModeStorage: Bool

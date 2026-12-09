@@ -23,6 +23,14 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
     private let wallpaperStore = CustomWallpaperStore()
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
     private let demoGenerator = DemoRideSimulator()
+    private let speedFusion = SpeedFusionEngine()
+    private let imuOperationQueue: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "CarWithin.customDashboard.imu"
+        q.maxConcurrentOperationCount = 1
+        q.qualityOfService = .userInteractive
+        return q
+    }()
 
     private var themeStorage: DashboardTheme
     private var demoModeStorage: Bool
@@ -135,6 +143,7 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
             peakRegenW = 0
             speedHistory.removeAll()
             startedAt = Date()
+            speedFusion.reset()
         }
         demoGenerator.reset()
         lastLocation = nil
@@ -246,12 +255,32 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
             locationManager.startUpdatingLocation()
         }
         if motionManager.isDeviceMotionAvailable {
-            motionManager.deviceMotionUpdateInterval = 0.1
-            motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+            motionManager.deviceMotionUpdateInterval = 0.02 // 50 Hz IMU fusion
+            motionManager.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: imuOperationQueue) { [weak self] motion, _ in
                 guard let self, let motion else { return }
-                let g = max(-1.5, min(1.5, -motion.userAcceleration.z))
+                let r = motion.attitude.rotationMatrix
+                let a = motion.userAcceleration
+                let gMps2 = 9.80665
+                let axWorld = (r.m11 * a.x + r.m12 * a.y + r.m13 * a.z) * gMps2
+                let ayWorld = (r.m21 * a.x + r.m22 * a.y + r.m23 * a.z) * gMps2
+                let rot = motion.rotationRate
+                let rotMag = sqrt(rot.x * rot.x + rot.y * rot.y + rot.z * rot.z)
+                let uptime = ProcessInfo.processInfo.systemUptime
                 self.stateLock.withLock {
-                    self.longitudinalG = self.longitudinalG * 0.7 + g * 0.3
+                    self.speedFusion.ingestHorizontalWorldAccel(
+                        axMps2: axWorld,
+                        ayMps2: ayWorld,
+                        rotationRateMag: rotMag,
+                        uptime: uptime
+                    )
+                    self.speedKmh = self.speedFusion.speedKmh
+                    self.longitudinalG = self.speedFusion.forwardG
+                    if self.speedKmh > self.maxSpeedKmh { self.maxSpeedKmh = self.speedKmh }
+                    if uptime - self.lastHistoryAt >= 0.35 {
+                        self.lastHistoryAt = uptime
+                        self.speedHistory.append(self.speedKmh)
+                        if self.speedHistory.count > 60 { self.speedHistory.removeFirst() }
+                    }
                 }
             }
         }
@@ -265,33 +294,36 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let loc = locations.last, loc.horizontalAccuracy >= 0, loc.horizontalAccuracy <= 65 else { return }
-        let rawSpeedKmh = loc.speed >= 0 ? loc.speed * 3.6 : 0
-        let cleanSpeed = rawSpeedKmh < 1.2 ? 0 : rawSpeedKmh
+        let rawSpeedMps = loc.speed >= 0 ? loc.speed : 0
+        let fixAge = max(0, min(3.0, -loc.timestamp.timeIntervalSinceNow))
+        let uptime = ProcessInfo.processInfo.systemUptime
 
         var deltaKm = 0.0
         if let prev = lastLocation {
             let d = loc.distance(from: prev)
-            if d >= 2.0 && d <= 200.0 && cleanSpeed >= 1.5 {
+            if d >= 2.0 && d <= 200.0 && rawSpeedMps >= 0.4 {
                 deltaKm = d / 1000.0
             }
         }
         lastLocation = loc
-        let now = ProcessInfo.processInfo.systemUptime
 
         stateLock.withLock {
             hasGPSFix = true
             gpsAccuracy = loc.horizontalAccuracy
             altitudeMeters = loc.altitude
             if loc.course >= 0 { headingDegrees = loc.course }
-            speedKmh = speedKmh * 0.35 + cleanSpeed * 0.65
-            if speedKmh < 0.8 { speedKmh = 0 }
+            speedFusion.ingestGPSSpeed(
+                gpsSpeedMps: rawSpeedMps,
+                speedAccuracyMps: loc.speedAccuracy,
+                fixAgeSeconds: fixAge,
+                uptime: uptime,
+                courseDegrees: loc.course >= 0 ? loc.course : nil,
+                courseAccuracyDeg: loc.courseAccuracy
+            )
+            speedKmh = speedFusion.speedKmh
+            longitudinalG = speedFusion.forwardG
             if speedKmh > maxSpeedKmh { maxSpeedKmh = speedKmh }
             tripKm += deltaKm
-            if now - lastHistoryAt >= 0.35 {
-                lastHistoryAt = now
-                speedHistory.append(speedKmh)
-                if speedHistory.count > 60 { speedHistory.removeFirst() }
-            }
         }
     }
 

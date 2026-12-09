@@ -5221,7 +5221,7 @@ extension ReceiverViewController: PHPickerViewControllerDelegate {
         let active = running && isCustomDashboardMode
         receiver.setCustomDashboardActive(active)
         if active {
-            customDashboard.start(width: customDashboardSize.width, height: customDashboardSize.height, fps: 25)
+            customDashboard.start(width: customDashboardSize.width, height: customDashboardSize.height, fps: 30)
         } else {
             customDashboard.stop()
         }

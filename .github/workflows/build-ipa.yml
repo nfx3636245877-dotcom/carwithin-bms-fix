@@ -80,22 +80,22 @@ jobs:
         run: |
           set -euo pipefail
           TAG="v${APP_VER}-bms-fix"
-          TITLE="CarWithin ${TAG}（基于 1.0.10 + 蚂蚁蓝牙防断连 + AE4i Pro+ 协议修复）"
+          TITLE="CarWithin ${TAG}（自定义仪表盘 + 1.1.1 握手加速 + 蓝牙近车唤醒 + BMS 修复）"
           cat <<'EOF' > /tmp/release-notes.md
-          基于原作者 @xmz28 开源项目 [xmz28/CarWithin](https://github.com/xmz28/CarWithin) **`v1.0.10`** 完整同步升级，叠加蚂蚁 BMS 蓝牙稳定性与极核 AE4i Pro+ 协议修复。
+          基于原作者 @xmz28 开源项目 [xmz28/CarWithin](https://github.com/xmz28/CarWithin)，融合上游 `v1.1.0`/`v1.1.1` 核心优化，新增 NinebotDash 风格自定义主题仪表盘、零耗电蓝牙近车自动唤醒与全系 BMS 稳定性修复。
 
           > 原仓库地址：https://github.com/xmz28/CarWithin （原作者：@xmz28）
 
-          ### 本版亮点（`v2.1.6-bms-fix`）
-          1. **iOS 16 蓝牙耳机自动解除扬声器锁**：监听 `AVAudioSession.routeChangeNotification`，连接或切换至蓝牙/头盔耳机时自动释放 `overrideOutputAudioPort(.speaker)`。
-          2. **电岭（DL-BMS）计量器诊断增强**：在「DL 回复长度无效 / 校验失败」日志中打印前 32 字节原始十六进制帧，便于快速适配电岭计量器协议。
-          3. **完整保留 2.1.5 全部特性**：极核全系车把按键联动 CarPlay、iOS 16 全模式出画、AE5i Pro 1024×480 满屏低延迟、AE2 Pro / AE4i Pro+ 扩展确认、蚂蚁 BMS 蓝牙增强与 `1.0.10` 新功能。
-          2. **极核 AE4i Pro+ 6.2 寸防 10 秒断连补全**：在 `1.0.10` 的 `0x103b0` 基础上补全 **`0x10350` → `0x10351`** 扩展确认，解决按车把/仪表上报后 10 秒「仪表会话已关闭」的问题。
-          3. **蚂蚁（ANT）BMS 蓝牙深度优化（含刷屏修复）**：
-             - 修复取消 `.connecting` 连接时的 `disconnecting` 永久死锁（3 秒超时保护）；
-             - 优先使用系统已连设备回连（`retrieveConnectedPeripherals`）与返回前台立即重连；
-             - 优先 `.withoutResponse` 写入、容忍瞬时写入错误、20 秒稳态超时、2s→8s 温和退避；
-             - 修复重连期间保留旧样本导致每秒刷屏「BMS 数据已过期，等待恢复」的问题（瞬断 5 秒内防闪烁，超期后自动静默清理）。
+          ### 本版亮点（`v2.1.8-bms-fix`）
+          1. **新增自定义主题仪表盘（CarPlay ↔ 仪表盘随时一键秒切不断连）**：
+             - 内置 4 套自适应全屏主题：**赛博霓虹**、**极简赛道**、**机械指针**、**壁纸仪表**（支持相册自选任意壁纸）；
+             - 实时同步手机 GPS 车速 / 里程 / 极速峰值 / 纵向 G 值，自动联动 CarWithin 已连蓝牙 BMS（蚂蚁 ANT / 电岭等）的剩余电量、电压、功率、电流与温度。
+          2. **同步上游 `v1.1.0`/`v1.1.1` 启动加速与体验修复**：
+             - 同步 `SameDeviceProbe` `controlVerified` + `receivedVideo` 握手加速，避免半死连接卡等，起投出画更快；
+             - 同步画中画销毁修复与「由 iPhone 输出声音」音源自由切换（控制中心与设置页均可切换 iPhone / 车机 / 头盔蓝牙耳机）。
+          3. **零耗电蓝牙近车自动唤醒与极核骑行稳定性加固**：
+             - 绑定车辆蓝牙后，车机开机/重启自动唤醒起投，熄火离车 15 秒自动停止；
+             - 极核 AE8 `1280×672` 满屏、骑行中断线自动重连、ANT BMS 30 秒超时防卡死与自动恢复。
 
           ### 安装方式
           - 下载下方 `.ipa` 文件，用 `iloader` / `SideStore` / `Sideloadly` / 全能签 / 巨魔等工具自行签名安装（支持 iOS 16.0+）。

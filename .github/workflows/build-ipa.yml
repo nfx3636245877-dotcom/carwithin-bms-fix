@@ -68,7 +68,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
           APP_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' App/Info.plist)"
-          IPA_NAME="CarWithin-${APP_VER}-bms-fix.ipa"
+          IPA_NAME="NFX-car-${APP_VER}-bms-fix.ipa"
           echo "APP_VER=$APP_VER" >> "$GITHUB_ENV"
           echo "IPA_NAME=$IPA_NAME" >> "$GITHUB_ENV"
           mkdir -p build/ipa/Payload
@@ -79,7 +79,7 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CarWithin-${{ env.APP_VER }}-bms-fix-ipa
+          name: NFX-car-${{ env.APP_VER }}-bms-fix-ipa
           path: ${{ env.IPA_NAME }}
           if-no-files-found: error
 
@@ -89,7 +89,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="v${APP_VER}-bms-fix"
-          TITLE="CarWithin ${TAG}（完整移植 NinebotDash 1.7.0 全 31 套主题 + 蓝牙近车唤醒 + BMS 修复）"
+          TITLE="NFX car ${TAG}（完整移植 NinebotDash 1.7.0 全 31 套主题 + 蓝牙近车唤醒 + BMS 修复）"
           cat <<'EOF' > /tmp/release-notes.md
           基于原作者 @xmz28 开源项目 [xmz28/CarWithin](https://github.com/xmz28/CarWithin)（GPL-3.0-or-later），并完整集成原作者 @Fancy 开源项目 [zyfzsi/NinebotDash](https://github.com/zyfzsi/NinebotDash) `v1.7.0`（GPL-3.0-only，保留完整 NOTICE 声明）的全套 31 款仪表盘主题引擎与高清素材。
 

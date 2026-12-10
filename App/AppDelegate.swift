@@ -4,7 +4,7 @@ import AppIntents
 
 @available(iOS 16.0, *)
 struct OpenCarWithinIntent: AppIntent {
-    static let title: LocalizedStringResource = "打开 CarWithin"
+    static let title: LocalizedStringResource = "打开 NFX car"
     static let openAppWhenRun = true
 
     func perform() async throws -> some IntentResult {
@@ -16,7 +16,7 @@ struct OpenCarWithinIntent: AppIntent {
 @available(iOS 16.0, *)
 struct StartCarPlayIntent: AppIntent {
     static let title: LocalizedStringResource = "开始 CarPlay 投屏"
-    static let description = IntentDescription("打开 CarWithin 并立即启动本机 CarPlay 投屏，可用于快捷指令自动化。")
+    static let description = IntentDescription("打开 NFX car 并立即启动本机 CarPlay 投屏，可用于快捷指令自动化。")
     static let openAppWhenRun = true
 
     @MainActor
@@ -42,7 +42,7 @@ struct SilentStartCarPlayIntent: AppIntent {
 @available(iOS 16.0, *)
 struct StopCarPlayIntent: AppIntent {
     static let title: LocalizedStringResource = "停止 CarPlay 投屏"
-    static let description = IntentDescription("在后台静默停止当前 CarWithin CarPlay 投屏，不打断当前界面。")
+    static let description = IntentDescription("在后台静默停止当前 NFX car CarPlay 投屏，不打断当前界面。")
     static let openAppWhenRun = false
 
     @MainActor

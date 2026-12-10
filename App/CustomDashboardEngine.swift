@@ -8,7 +8,9 @@ import CoreLocation
 import CoreMotion
 import Foundation
 import NinebotDashCore
+import PhotosUI
 import UIKit
+import UniformTypeIdentifiers
 import VideoToolbox
 
 /// Renders all 31 NinebotDash v1.7.0 themes (official + community) at the active CarWithin
@@ -415,5 +417,211 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
             screenSize: .sixTwoInch,
             backingScale: 1.0
         )
+    }
+}
+
+// MARK: - Native Theme Gallery Sheet (replaces nested UIMenu for 100% reliable selection & wallpaper picking)
+
+final class CustomDashboardThemePickerViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, PHPickerViewControllerDelegate {
+    private let engine: CustomDashboardEngine
+    private let onChanged: () -> Void
+    private let onLog: (String) -> Void
+
+    private let previewImageView = UIImageView()
+    private let filterControl = UISegmentedControl(items: ["全部", "官方主题", "社区主题"])
+    private let demoSwitch = UISwitch()
+    private let wallpaperButton = UIButton(type: .system)
+    private let resetTripButton = UIButton(type: .system)
+    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+
+    private var displayedThemes: [DashboardTheme] = []
+
+    init(engine: CustomDashboardEngine, onChanged: @escaping () -> Void, onLog: @escaping (String) -> Void) {
+        self.engine = engine
+        self.onChanged = onChanged
+        self.onLog = onLog
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "自定义仪表主题库"
+        view.backgroundColor = .systemGroupedBackground
+        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(closeTapped))
+
+        let allCount = engine.allOfficialThemes.count + engine.allCommunityThemes.count
+        filterControl.setTitle("全部 (\(allCount))", forSegmentAt: 0)
+        filterControl.setTitle("官方 (\(engine.allOfficialThemes.count))", forSegmentAt: 1)
+        filterControl.setTitle("社区 (\(engine.allCommunityThemes.count))", forSegmentAt: 2)
+        filterControl.selectedSegmentIndex = 0
+        filterControl.addTarget(self, action: #selector(filterChanged), for: .valueChanged)
+
+        previewImageView.contentMode = .scaleAspectFill
+        previewImageView.clipsToBounds = true
+        previewImageView.layer.cornerRadius = 12
+        previewImageView.backgroundColor = .secondarySystemBackground
+
+        let demoLabel = UILabel()
+        demoLabel.text = "模拟骑行（静态演示）"
+        demoLabel.font = .preferredFont(forTextStyle: .subheadline)
+        demoSwitch.isOn = engine.isDemoMode
+        demoSwitch.addTarget(self, action: #selector(demoToggled), for: .valueChanged)
+        let demoRow = UIStackView(arrangedSubviews: [demoLabel, UIView(), demoSwitch])
+        demoRow.axis = .horizontal
+        demoRow.alignment = .center
+
+        wallpaperButton.configuration = .tinted()
+        wallpaperButton.configuration?.title = "选择相册壁纸"
+        wallpaperButton.configuration?.image = UIImage(systemName: "photo")
+        wallpaperButton.configuration?.imagePadding = 6
+        wallpaperButton.addTarget(self, action: #selector(pickWallpaperTapped), for: .touchUpInside)
+
+        resetTripButton.configuration = .tinted()
+        resetTripButton.configuration?.title = "重置里程"
+        resetTripButton.configuration?.image = UIImage(systemName: "arrow.counterclockwise")
+        resetTripButton.configuration?.imagePadding = 6
+        resetTripButton.addTarget(self, action: #selector(resetTripTapped), for: .touchUpInside)
+
+        let actionRow = UIStackView(arrangedSubviews: [wallpaperButton, resetTripButton])
+        actionRow.axis = .horizontal
+        actionRow.spacing = 10
+        actionRow.distribution = .fillEqually
+
+        let headerStack = UIStackView(arrangedSubviews: [previewImageView, filterControl, demoRow, actionRow])
+        headerStack.axis = .vertical
+        headerStack.spacing = 10
+        headerStack.translatesAutoresizingMaskIntoConstraints = false
+
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+
+        view.addSubview(headerStack)
+        view.addSubview(tableView)
+        NSLayoutConstraint.activate([
+            headerStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            headerStack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            headerStack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            previewImageView.heightAnchor.constraint(equalTo: previewImageView.widthAnchor, multiplier: 672.0 / 1280.0),
+
+            tableView.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 8),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+
+        reloadThemes()
+        refreshPreviewAndControls()
+    }
+
+    private func reloadThemes() {
+        switch filterControl.selectedSegmentIndex {
+        case 1: displayedThemes = engine.allOfficialThemes
+        case 2: displayedThemes = engine.allCommunityThemes
+        default: displayedThemes = engine.allOfficialThemes + engine.allCommunityThemes
+        }
+        tableView.reloadData()
+    }
+
+    private func refreshPreviewAndControls() {
+        let supportsWallpaper = engine.theme.capabilities.supportsCustomWallpaper
+        wallpaperButton.isEnabled = supportsWallpaper
+        wallpaperButton.configuration?.title = supportsWallpaper ? "选择相册壁纸" : "当前主题不支持壁纸"
+        engine.renderPreviewImage(width: 640, height: 336) { [weak self] image in
+            guard let self, let image else { return }
+            self.previewImageView.image = image
+        }
+    }
+
+    @objc private func closeTapped() { dismiss(animated: true) }
+
+    @objc private func filterChanged() { reloadThemes() }
+
+    @objc private func demoToggled() {
+        engine.isDemoMode = demoSwitch.isOn
+        onChanged()
+        refreshPreviewAndControls()
+        onLog(engine.isDemoMode ? "已开启自定义仪表模拟骑行" : "已关闭自定义仪表模拟骑行")
+    }
+
+    @objc private func resetTripTapped() {
+        engine.resetTrip()
+        onLog("已重置自定义仪表本次里程与极速")
+    }
+
+    @objc private func pickWallpaperTapped() {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    // MARK: UITableView
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        displayedThemes.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "theme") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "theme")
+        let item = displayedThemes[indexPath.row]
+        var cfg = cell.defaultContentConfiguration()
+        let badge = item.capabilities.supportsCustomWallpaper ? " · 可换壁纸" : ""
+        cfg.text = item.displayName
+        cfg.secondaryText = "\(item.tier.shortBadge) · \(item.subtitle)\(badge)"
+        cfg.secondaryTextProperties.color = .secondaryLabel
+        cfg.secondaryTextProperties.numberOfLines = 2
+        cell.contentConfiguration = cfg
+        cell.accessoryType = (item == engine.theme) ? .checkmark : .none
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let item = displayedThemes[indexPath.row]
+        engine.theme = item
+        tableView.reloadData()
+        onChanged()
+        refreshPreviewAndControls()
+        onLog("自定义仪表主题已切换为：\(item.displayName)")
+    }
+
+    // MARK: PHPickerViewControllerDelegate
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        guard let provider = results.first?.itemProvider else {
+            picker.dismiss(animated: true)
+            return
+        }
+        let identifier = provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .image) == true }
+            ?? UTType.image.identifier
+        picker.dismiss(animated: true) { [weak self] in
+            provider.loadFileRepresentation(forTypeIdentifier: identifier) { [weak self] url, _ in
+                let data = url.flatMap { try? Data(contentsOf: $0) }
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    guard let data else {
+                        let ac = UIAlertController(title: "无法读取图片", message: "请选择另一张照片再试。", preferredStyle: .alert)
+                        ac.addAction(UIAlertAction(title: "好", style: .default))
+                        self.present(ac, animated: true)
+                        return
+                    }
+                    do {
+                        try self.engine.importWallpaper(data: data)
+                        self.onChanged()
+                        self.refreshPreviewAndControls()
+                        self.onLog("已更新当前主题的自定义背景壁纸")
+                    } catch {
+                        let ac = UIAlertController(title: "壁纸设置失败", message: error.localizedDescription, preferredStyle: .alert)
+                        ac.addAction(UIAlertAction(title: "好", style: .default))
+                        self.present(ac, animated: true)
+                    }
+                }
+            }
+        }
     }
 }

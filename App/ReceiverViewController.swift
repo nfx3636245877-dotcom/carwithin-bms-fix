@@ -1003,7 +1003,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         customDashboardModeControl.addTarget(self, action: #selector(customDashboardModeChanged), for: .valueChanged)
         customDashboardCard.addArrangedSubview(customDashboardModeControl)
         customDashboardThemeButton.configuration = .tinted()
-        customDashboardThemeButton.showsMenuAsPrimaryAction = true
+        customDashboardThemeButton.addTarget(self, action: #selector(openCustomDashboardThemePicker), for: .touchUpInside)
         customDashboardCard.addArrangedSubview(customDashboardThemeButton)
         refreshCustomDashboardCard()
         refreshCustomDashboardPreview()
@@ -5234,68 +5234,28 @@ extension ReceiverViewController: PHPickerViewControllerDelegate {
         }
     }
 
+    @objc private func openCustomDashboardThemePicker() {
+        let picker = CustomDashboardThemePickerViewController(
+            engine: customDashboard,
+            onChanged: { [weak self] in
+                self?.refreshCustomDashboardCard()
+                self?.refreshCustomDashboardPreview()
+            },
+            onLog: { [weak self] in self?.log($0) }
+        )
+        let nav = UINavigationController(rootViewController: picker)
+        nav.modalPresentationStyle = .pageSheet
+        present(nav, animated: true)
+    }
+
     private func refreshCustomDashboardCard() {
         let theme = customDashboard.theme
+        let total = customDashboard.allOfficialThemes.count + customDashboard.allCommunityThemes.count
         var cfg = customDashboardThemeButton.configuration ?? .tinted()
-        cfg.title = "主题：\(theme.displayName)（共 \(customDashboard.allOfficialThemes.count + customDashboard.allCommunityThemes.count) 套）"
+        cfg.title = "选择主题与壁纸：\(theme.displayName)（共 \(total) 套）"
         cfg.image = UIImage(systemName: "paintbrush.pointed.fill")
         cfg.imagePadding = 6
         customDashboardThemeButton.configuration = cfg
-
-        let officialActions = customDashboard.allOfficialThemes.map { item in
-            UIAction(
-                title: item.displayName,
-                subtitle: item.subtitle,
-                state: item == theme ? .on : .off
-            ) { [weak self] _ in
-                guard let self else { return }
-                self.customDashboard.theme = item
-                self.refreshCustomDashboardCard()
-                self.refreshCustomDashboardPreview()
-                self.log("自定义仪表主题已切换为：\(item.displayName)")
-            }
-        }
-        let communityActions = customDashboard.allCommunityThemes.map { item in
-            UIAction(
-                title: item.displayName,
-                subtitle: item.subtitle,
-                state: item == theme ? .on : .off
-            ) { [weak self] _ in
-                guard let self else { return }
-                self.customDashboard.theme = item
-                self.refreshCustomDashboardCard()
-                self.refreshCustomDashboardPreview()
-                self.log("自定义仪表主题已切换为：\(item.displayName)")
-            }
-        }
-        let demoAction = UIAction(
-            title: customDashboard.isDemoMode ? "关闭模拟骑行（恢复真实 GPS）" : "开启模拟骑行（静态演示）",
-            image: UIImage(systemName: customDashboard.isDemoMode ? "stop.circle" : "play.circle"),
-            state: customDashboard.isDemoMode ? .on : .off
-        ) { [weak self] _ in
-            guard let self else { return }
-            self.customDashboard.isDemoMode.toggle()
-            self.refreshCustomDashboardCard()
-            self.refreshCustomDashboardPreview()
-            self.log(self.customDashboard.isDemoMode ? "已开启自定义仪表模拟骑行" : "已关闭自定义仪表模拟骑行")
-        }
-        var extraActions: [UIAction] = [demoAction]
-        if theme.capabilities.supportsCustomWallpaper {
-            extraActions.append(UIAction(title: "为当前主题选择相册壁纸", image: UIImage(systemName: "photo")) { [weak self] _ in
-                self?.presentDashboardWallpaperPicker()
-            })
-        }
-        extraActions.append(UIAction(title: "重置本次里程与极速", image: UIImage(systemName: "arrow.counterclockwise")) { [weak self] _ in
-            self?.customDashboard.resetTrip()
-            self?.log("已重置自定义仪表本次里程与极速")
-        })
-        let officialMenu = UIMenu(title: "官方主题（\(officialActions.count)）", image: UIImage(systemName: "star.fill"), children: officialActions)
-        let communityMenu = UIMenu(title: "社区主题（\(communityActions.count)）", image: UIImage(systemName: "sparkles"), children: communityActions)
-        customDashboardThemeButton.menu = UIMenu(title: "选择自定义仪表主题", children: [
-            officialMenu,
-            communityMenu,
-            UIMenu(options: .displayInline, children: extraActions)
-        ])
 
         let bmsText: String
         if let r = latestProjectionReading {

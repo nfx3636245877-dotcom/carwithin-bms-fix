@@ -560,10 +560,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
     /// 仪表自己出画面时，本机预览只是额外负担：离开 App 后暂停解码，也不再开画中画。
     private var pausesLocalPreviewWhenInactive: Bool { outputMode == .zeehoSEPlus || outputMode == .zeehoAE4i || outputMode == .zeehoAE6 || outputMode == .zeehoAE3 || outputMode == .zeehoAE8 }
-    /// iOS 16（以及 NS125LA 等仪表）在关闭音频能力时，iPhone 不会请求视频流（停在 entity=2）。
+    /// 仅 NS125LA / RT150E / UFR150 / EasyConn 旧协议需要 CarPlay 音频通道；
+    /// CarPlayInfo.features(audio: false) 已保留 MFi 认证位，iOS 16+ 极核/九号等仪表不再强制开启音频，
+    /// 避免出现「CarPlay 车载」劫持车机蓝牙音响及 AVAudioSession 卡顿（OSStatus -50）。
     private var audioRequiredForInstrument: Bool {
-        if #unavailable(iOS 17) { return true }
-        return outputMode == .sundiroNS125LA || outputMode == .zongshenRT150E || outputMode == .ufr150vvl || outputMode.motorcycleProfile?.pxcProfile.pxcVariant == .easyConnLegacy
+        outputMode == .sundiroNS125LA || outputMode == .zongshenRT150E || outputMode == .ufr150vvl || outputMode.motorcycleProfile?.pxcProfile.pxcVariant == .easyConnLegacy
     }
     private let carLifeAddressField = UITextField()
     private let carLifeStatus = StatusLabel()

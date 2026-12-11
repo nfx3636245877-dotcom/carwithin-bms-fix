@@ -159,6 +159,57 @@ final class NativeReceiver {
 
     private var activeConfiguration: ReceiverConfiguration?
     private var customDashboardActive = false
+    var onCustomDashboardKeyframeRequest: (() -> Void)?
+
+    /// 独立启动仪表投屏通道（仅连极核/九号仪表，不启 CarPlay / iAP2 / RTSP，更流畅省电）。
+    func startStandaloneInstrument(configuration: ReceiverConfiguration, requestNinebotNavigation: (() -> Void)? = nil) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.stopOnQueue()
+            self.activeConfiguration = configuration
+            self.customDashboardActive = true
+            self.displaySize = (configuration.width, configuration.height)
+            if let target = configuration.zeehoAddress {
+                let phone = configuration.tailingPhoneInfo ?? TailingPhoneInfo(package: Bundle.main.bundleIdentifier ?? "CarWithin",
+                    versionCode: Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0") ?? 0,
+                    model: "iPhone", systemVersion: ProcessInfo.processInfo.operatingSystemVersionString,
+                    width: configuration.width, height: configuration.height, rotation: 1)
+                if configuration.zeehoProfile == .zeeho62 {
+                    let legacyPhone = Zeeho62Legacy.TailingPhoneInfo(package: phone.package, versionCode: phone.versionCode,
+                        model: phone.model, systemVersion: phone.systemVersion, width: phone.width, height: phone.height, rotation: phone.rotation)
+                    self.zeeho62.start(localAddress: configuration.address,
+                        targetAddress: configuration.zeehoAutomaticAddress ? "" : target, phone: legacyPhone,
+                        onState: { [weak self] in self?.onZeehoState?($0) },
+                        onLog: { [weak self] in self?.log($0) },
+                        requestKeyframe: { [weak self] in self?.onCustomDashboardKeyframeRequest?() })
+                } else {
+                    self.zeeho.start(localAddress: configuration.address,
+                        targetAddress: configuration.zeehoAutomaticAddress ? "" : target,
+                        profile: configuration.zeehoProfile, frameRate: configuration.zeehoFrameRate,
+                        qianjiang: configuration.zeehoQianjiang,
+                        bitrateOverride: configuration.zeehoBitrate.bitsPerSecond,
+                        encodeProfile: configuration.zeehoEncodeProfile,
+                        videoMode: configuration.zeehoVideoMode,
+                        sourceSize: InstrumentFrameSize(width: configuration.width, height: configuration.height), phone: phone,
+                        onState: { [weak self] in self?.onZeehoState?($0) },
+                        onLog: { [weak self] in self?.log($0) },
+                        requestKeyframe: { [weak self] in self?.onCustomDashboardKeyframeRequest?() })
+                }
+            }
+            if let target = configuration.ninebotAddress {
+                self.ninebot.start(localAddress: configuration.address, targetAddress: target, mode: configuration.ninebotMode,
+                    onState: { [weak self] in self?.onNinebotState?($0) },
+                    onLog: { [weak self] in self?.log($0) },
+                    requestKeyframe: { [weak self] in self?.onCustomDashboardKeyframeRequest?() },
+                    currentWiFiAddress: ReceiverConfiguration.wifiIPv4Address,
+                    waitsForNavigationAfterLoss: requestNinebotNavigation != nil,
+                    requestNavigation: {
+                        DispatchQueue.main.async { requestNinebotNavigation?() }
+                    })
+            }
+            self.log("独立自定义仪表投屏通道已启动（未启用 CarPlay，更流畅省电）")
+        }
+    }
 
     func setCustomDashboardActive(_ active: Bool) {
         queue.async { [weak self] in

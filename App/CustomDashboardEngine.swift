@@ -273,6 +273,10 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    func requestKeyframe() {
+        stateLock.withLock { forceNextKeyframe = true }
+    }
+
     func resetTrip() {
         stateLock.withLock {
             maxSpeedKmh = 0

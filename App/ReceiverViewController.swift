@@ -26,8 +26,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let customDashboardPreview = UIImageView()
     private let customDashboardModeControl = UISegmentedControl(items: ["CarPlay 导航", "自定义仪表"])
     private let customDashboardThemeButton = UIButton(type: .system)
+    private let customDashboardStartButton = UIButton(type: .system)
     private let customDashboardStatus = UILabel()
     private var customDashboardSize: (width: Int, height: Int) = (1280, 672)
+    private var standaloneDashboardRunning = false
     private var pickingDashboardWallpaper = false
     private static let customDashboardModeKey = "customDashboardModeEnabled"
     private var isCustomDashboardMode: Bool {
@@ -1008,6 +1010,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         customDashboardThemeButton.configuration = .tinted()
         customDashboardThemeButton.addTarget(self, action: #selector(openCustomDashboardThemePicker), for: .touchUpInside)
         customDashboardCard.addArrangedSubview(customDashboardThemeButton)
+        customDashboardStartButton.configuration = .filled()
+        customDashboardStartButton.configuration?.baseBackgroundColor = .systemTeal
+        customDashboardStartButton.addTarget(self, action: #selector(toggleStandaloneDashboard), for: .touchUpInside)
+        customDashboardCard.addArrangedSubview(customDashboardStartButton)
         refreshCustomDashboardCard()
         refreshCustomDashboardPreview()
         stack.addArrangedSubview(customDashboardCard)
@@ -1251,6 +1257,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
         customDashboard.onEncodedFrame = { [weak self] data, keyframe in
             self?.receiver.appendCustomDashboardFrame(data, keyframe: keyframe)
+        }
+        receiver.onCustomDashboardKeyframeRequest = { [weak self] in
+            self?.customDashboard.requestKeyframe()
         }
         customDashboard.onLog = { [weak self] in self?.log($0) }
         antBMS.onLog = { [weak self] in self?.log($0) }
@@ -2549,7 +2558,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         localStartupID = nil
         receiver.onProjectionVideoReady = nil
         customDashboard.stop()
+        standaloneDashboardRunning = false
         receiver.setCustomDashboardActive(false)
+        refreshCustomDashboardCard()
         networkStartupTask?.cancel()
         networkStartupTask = nil
         waitingForNetwork = false
@@ -5268,9 +5279,62 @@ extension ReceiverViewController: PHPickerViewControllerDelegate {
     @objc private func customDashboardModeChanged() {
         let enabled = customDashboardModeControl.selectedSegmentIndex == 1
         UserDefaults.standard.set(enabled, forKey: Self.customDashboardModeKey)
+        if standaloneDashboardRunning && !enabled {
+            stop()
+            toggleReceiver()
+            return
+        }
         syncCustomDashboardPlayback()
         refreshCustomDashboardCard()
         log(enabled ? "已切换至自定义仪表盘画面" : "已切回 CarPlay 导航画面")
+    }
+
+    @objc private func toggleStandaloneDashboard() {
+        if standaloneDashboardRunning {
+            stop()
+            return
+        }
+        if running {
+            stop()
+        }
+        guard let address = ReceiverConfiguration.wifiIPv4Address(), !address.isEmpty else {
+            alert("未连接仪表 Wi-Fi", "请先在系统设置中连接极核/九号仪表 Wi-Fi，再单独启动自定义仪表投屏。")
+            return
+        }
+        var config = ReceiverConfiguration(
+            name: nameField.text ?? "NFX car",
+            address: address,
+            ssid: ssidField.text ?? "",
+            password: "",
+            wifiChannel: 36,
+            audioEnabled: false,
+            videoOutputPort: nil,
+            secureVideoOutputPort: nil,
+            deviceID: ReceiverConfiguration.persistentDeviceID()
+        )
+        configureDisplay(&config)
+        guard config.zeehoAddress != nil || config.ninebotAddress != nil else {
+            alert("未选择仪表输出", "请先在「连接设置」中选择极核或九号仪表档位。")
+            return
+        }
+        UserDefaults.standard.set(true, forKey: Self.customDashboardModeKey)
+        customDashboardSize = (config.width, config.height)
+        if keepAliveSwitch.isOn { keepAlive.start() }
+        view.endEditing(true)
+        standaloneDashboardRunning = true
+        running = true
+        modeControl.isEnabled = false
+        setEditing(false)
+        antBMS.recordingVehicleName = headUnitOutput.selectedTitle
+        antBMS.setReceiving(true)
+        startButton.setTitle(CWL("停止投屏"), for: .normal)
+        startButton.configuration?.image = UIImage(systemName: "stop.fill")
+        statusLabel.text = "独立自定义仪表投屏运行中（未启 CarPlay）"
+        UIApplication.shared.isIdleTimerDisabled = true
+        prepareExternalOutput(configuration: config)
+        receiver.startStandaloneInstrument(configuration: config)
+        customDashboard.start(width: config.width, height: config.height, fps: 30)
+        refreshCustomDashboardCard()
     }
 
     private func syncCustomDashboardPlayback() {
@@ -5313,6 +5377,19 @@ extension ReceiverViewController: PHPickerViewControllerDelegate {
         cfg.imagePadding = 6
         customDashboardThemeButton.configuration = cfg
 
+        var startCfg = customDashboardStartButton.configuration ?? .filled()
+        if standaloneDashboardRunning {
+            startCfg.title = "停止独立仪表投屏"
+            startCfg.image = UIImage(systemName: "stop.circle.fill")
+            startCfg.baseBackgroundColor = .systemRed
+        } else {
+            startCfg.title = "单独启动仪表投屏（不启 CarPlay）"
+            startCfg.image = UIImage(systemName: "play.circle.fill")
+            startCfg.baseBackgroundColor = .systemTeal
+        }
+        startCfg.imagePadding = 6
+        customDashboardStartButton.configuration = startCfg
+
         let bmsText: String
         if let r = latestProjectionReading {
             bmsText = String(format: "BMS %d%% · %.1fV · %dW", r.stateOfCharge, r.voltage, r.power)
@@ -5320,8 +5397,16 @@ extension ReceiverViewController: PHPickerViewControllerDelegate {
             bmsText = "BMS 未连接"
         }
         let demoBadge = customDashboard.isDemoMode ? " · 模拟骑行中" : ""
-        let modeText = isCustomDashboardMode ? "当前画面：自定义仪表（\(themeName)\(demoBadge)）" : "当前画面：CarPlay 导航"
+        let modeText: String
+        if standaloneDashboardRunning {
+            modeText = "独立仪表投屏中（\(themeName)\(demoBadge) · 不占 CarPlay）"
+        } else if isCustomDashboardMode {
+            modeText = "当前画面：自定义仪表（\(themeName)\(demoBadge)）"
+        } else {
+            modeText = "当前画面：CarPlay 导航"
+        }
         customDashboardStatus.text = "\(modeText) · \(bmsText)"
+        customDashboardModeControl.selectedSegmentIndex = isCustomDashboardMode ? 1 : 0
     }
 
     private func presentDashboardWallpaperPicker() {

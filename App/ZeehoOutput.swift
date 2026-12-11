@@ -1,4 +1,5 @@
 import CoreImage
+import Darwin
 import Foundation
 import VideoToolbox
 
@@ -169,7 +170,7 @@ final class ZeehoOutput {
                     if attempt == 1 {
                         currentConnection = lock.withLock { connection }
                     } else {
-                        let reconnectLocalIP = ReceiverConfiguration.wifiIPv4Address() ?? localAddress
+                        let reconnectLocalIP = Self.currentWiFiIPv4() ?? localAddress
                         let next = TailingConnection(localIP: reconnectLocalIP, targetIP: targetAddress,
                             profile: profile, phone: phone, qianjiang: qianjiang, onInput: onInput, log: onLog)
                         lock.withLock { connection = next }
@@ -258,6 +259,27 @@ final class ZeehoOutput {
         }
 
         private var active: Bool { lock.withLock { !cancelled } }
+
+        private static func currentWiFiIPv4() -> String? {
+            var ifaddr: UnsafeMutablePointer<ifaddrs>?
+            guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+            defer { freeifaddrs(ifaddr) }
+            var current: UnsafeMutablePointer<ifaddrs>? = first
+            while let ptr = current {
+                let flags = Int32(ptr.pointee.ifa_flags)
+                if (flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING),
+                   let addr = ptr.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET),
+                   let namePtr = ptr.pointee.ifa_name, String(cString: namePtr) == "en0" {
+                    var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                    if getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                        let ip = String(cString: host)
+                        if !ip.hasPrefix("169.254.") { return ip }
+                    }
+                }
+                current = ptr.pointee.ifa_next
+            }
+            return nil
+        }
 
         func cancel() {
             let current = lock.withLock { () -> TailingConnection in

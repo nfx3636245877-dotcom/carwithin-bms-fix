@@ -30,7 +30,7 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
         let q = OperationQueue()
         q.name = "CarWithin.customDashboard.imu"
         q.maxConcurrentOperationCount = 1
-        q.qualityOfService = .userInteractive
+        q.qualityOfService = .userInitiated
         return q
     }()
 
@@ -59,6 +59,8 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
     private var encoder: H264Encoder?
     private var outputWidth: Int = 1280
     private var outputHeight: Int = 672
+    private var cachedScreenProfile: DashScreenProfile?
+    private var forceNextKeyframe = false
     private var frameIndex: Int64 = 0
     private var running = false
     private var startedAt = Date()
@@ -85,7 +87,10 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
     var theme: DashboardTheme {
         get { stateLock.withLock { themeStorage } }
         set {
-            stateLock.withLock { themeStorage = newValue }
+            stateLock.withLock {
+                themeStorage = newValue
+                forceNextKeyframe = true
+            }
             UserDefaults.standard.set(newValue.rawValue, forKey: Self.themeKey)
             applySavedWallpaper(for: newValue)
         }
@@ -94,7 +99,10 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
     var isDemoMode: Bool {
         get { stateLock.withLock { demoModeStorage } }
         set {
-            stateLock.withLock { demoModeStorage = newValue }
+            stateLock.withLock {
+                demoModeStorage = newValue
+                forceNextKeyframe = true
+            }
             UserDefaults.standard.set(newValue, forKey: Self.demoModeKey)
         }
     }
@@ -158,16 +166,17 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
-            let currentTheme = self.theme
-            let profile = Self.makeScreenProfile(width: width, height: height)
-            let snap = self.buildSnapshot(dt: 1.0 / 15.0, dashboardConnected: self.running, forceDemoIfIdle: true)
-            guard let pb = self.renderer.renderPixelBuffer(snapshot: snap, theme: currentTheme, screenProfile: profile) else {
-                DispatchQueue.main.async { completion(nil) }
-                return
+            let uiImage: UIImage? = autoreleasepool {
+                let currentTheme = self.theme
+                let profile = Self.makeScreenProfile(width: width, height: height)
+                let snap = self.buildSnapshot(dt: 1.0 / 15.0, dashboardConnected: self.running, forceDemoIfIdle: true)
+                guard let pb = self.renderer.renderPixelBuffer(snapshot: snap, theme: currentTheme, screenProfile: profile) else {
+                    return nil
+                }
+                let ci = CIImage(cvPixelBuffer: pb)
+                let rect = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb))
+                return self.ciContext.createCGImage(ci, from: rect).map(UIImage.init(cgImage:))
             }
-            let ci = CIImage(cvPixelBuffer: pb)
-            let rect = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb))
-            let uiImage = self.ciContext.createCGImage(ci, from: rect).map(UIImage.init(cgImage:))
             DispatchQueue.main.async { completion(uiImage) }
         }
     }
@@ -186,6 +195,7 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
             self.stopOnRenderQueue()
             self.outputWidth = evenW
             self.outputHeight = evenH
+            self.cachedScreenProfile = Self.makeScreenProfile(width: evenW, height: evenH)
             self.frameIndex = 0
             self.startedAt = Date()
             self.lastFrameUptime = ProcessInfo.processInfo.systemUptime
@@ -386,24 +396,30 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
 
     private func renderAndEncodeFrame(fps: Int) {
         guard running, let encoder else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        let dt = max(1.0 / 60.0, min(0.25, now - lastFrameUptime))
-        lastFrameUptime = now
+        autoreleasepool {
+            let now = ProcessInfo.processInfo.systemUptime
+            let dt = max(1.0 / 60.0, min(0.25, now - lastFrameUptime))
+            lastFrameUptime = now
 
-        let currentTheme = theme
-        let profile = Self.makeScreenProfile(width: outputWidth, height: outputHeight)
-        let snap = buildSnapshot(dt: dt, dashboardConnected: true, forceDemoIfIdle: false)
+            let (currentTheme, requestedIDR) = stateLock.withLock { () -> (DashboardTheme, Bool) in
+                let idr = forceNextKeyframe
+                forceNextKeyframe = false
+                return (themeStorage, idr)
+            }
+            let profile = cachedScreenProfile ?? Self.makeScreenProfile(width: outputWidth, height: outputHeight)
+            let snap = buildSnapshot(dt: dt, dashboardConnected: true, forceDemoIfIdle: false)
 
-        guard let pixelBuffer = renderer.renderPixelBuffer(
-            snapshot: snap,
-            theme: currentTheme,
-            screenProfile: profile
-        ) else { return }
+            guard let pixelBuffer = renderer.renderPixelBuffer(
+                snapshot: snap,
+                theme: currentTheme,
+                screenProfile: profile
+            ) else { return }
 
-        let pts = CMTime(value: frameIndex, timescale: CMTimeScale(fps))
-        let forceIDR = (frameIndex % Int64(fps) == 0)
-        frameIndex += 1
-        try? encoder.encode(pixelBuffer, presentationTime: pts, forceKeyframe: forceIDR)
+            let pts = CMTime(value: frameIndex, timescale: CMTimeScale(fps))
+            let forceIDR = requestedIDR || (frameIndex % Int64(fps) == 0)
+            frameIndex += 1
+            try? encoder.encode(pixelBuffer, presentationTime: pts, forceKeyframe: forceIDR)
+        }
     }
 
     private static func makeScreenProfile(width: Int, height: Int) -> DashScreenProfile {

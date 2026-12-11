@@ -3214,7 +3214,13 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
     }
     @objc private func copyLog() { UIPasteboard.general.string = lines.joined(separator: "\n") }
+    private var loggedZeehoExtensionKeys: Set<String> = []
     private func log(_ message: String) {
+        // 极核仪表每 2 秒推送的 0x00010600 / 0x00010750 扩展心跳只记录首次，避免骑行中高频刷盘与唤醒主线程。
+        if message.hasPrefix("极核扩展通知 ") {
+            let key = String(message.prefix(24))
+            if !loggedZeehoExtensionKeys.insert(key).inserted { return }
+        }
         let timestamp = logClock.string(from: Date())
         lines.append("\(timestamp)  \(message)"); if lines.count > 200 { lines.removeFirst(lines.count - 200) }
         if logView.window != nil {
@@ -3222,7 +3228,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             if !logView.text.isEmpty { logView.scrollRangeToVisible(NSRange(location: logView.text.utf16.count - 1, length: 1)) }
         }
         LocalDiagnosticLog.append("\(timestamp)  \(message)")
-        NSLog("[CarWithin] %@", message)
+        NSLog("[NFX car] %@", message)
     }
 }
 

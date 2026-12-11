@@ -515,7 +515,7 @@ final class ZeehoOutput {
             if let started = lastReply {
                 counter &+= 1
                 let duration = now - started
-                if duration >= 5 {
+                if duration >= 15 {
                     let rate = Double(counter) / duration
                     onLog(String(format: "极核实际发送 %.1f FPS，目标 %d FPS（%.1f 秒 / %u 帧）",
                                  rate, frameRate.rawValue, duration, counter))

@@ -260,6 +260,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var bikeWakeupBackgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var bikeWakeupTimer: Timer?
     private var bikeWakeupDeadline: TimeInterval = 0
+    private var bikeWakeupHoldingKeepAlive = false
+    private var lastObservedWiFiIP: String?
     private var bikeDepartureStopWorkItem: DispatchWorkItem?
     private var wifiLostStopWorkItem: DispatchWorkItem?
     private var bikeScannedDevices: [BikeProximityWakeup.DiscoveredDevice] = []
@@ -2713,8 +2715,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
     private func handleWiFiPathChange() {
         refreshNetworkAddresses()
+        let previousIP = lastObservedWiFiIP
         let currentIP = ReceiverConfiguration.wifiIPv4Address()
+        lastObservedWiFiIP = currentIP
         if currentIP == nil {
+            // Wi-Fi 断开时立刻解除同网段抑制与失败计数，保证下次重新加入车机 Wi-Fi 时第二次也能无感秒连。
+            if !outputMode.cfmoto { instrumentAutoStartSuppressed = nil }
+            instrumentAutoStartFailedLocalIP = nil
+            instrumentAutoStartFailedAttempts = 0
             if running, outputMode.zeehoProfile != nil, wifiLostStopWorkItem == nil {
                 let work = DispatchWorkItem { [weak self] in
                     guard let self else { return }
@@ -2722,8 +2730,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                     guard self.running, self.outputMode.zeehoProfile != nil,
                           ReceiverConfiguration.wifiIPv4Address() == nil else { return }
                     self.log("仪表 Wi-Fi 已断开超过 15 秒，自动停止 CarPlay")
-                    self.instrumentAutoStartSuppressed = nil
-                    self.stop()
+                    self.stop(allowInstrumentAutoRestart: true)
                 }
                 wifiLostStopWorkItem = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
@@ -2731,7 +2738,18 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         } else {
             wifiLostStopWorkItem?.cancel()
             wifiLostStopWorkItem = nil
-            if backgroundResidency.isActive || bikeWakeupTimer != nil || zeehoNeedsReconnect {
+            let wifiJustJoined = (previousIP == nil || previousIP != currentIP)
+            if wifiJustJoined {
+                instrumentAutoStartSuppressed = nil
+                instrumentAutoStartFailedLocalIP = nil
+                instrumentAutoStartFailedAttempts = 0
+                if !running, BikeProximityWakeup.shared.isEnabled, BikeProximityWakeup.shared.isConnected,
+                   bikeWakeupTimer == nil {
+                    beginBikeWakeupWindow()
+                }
+            }
+            if backgroundResidency.isActive || bikeWakeupTimer != nil || zeehoNeedsReconnect ||
+               (wifiJustJoined && instrumentAutoStartSwitch.isOn) {
                 probeInstrumentAutoStart()
             }
         }
@@ -2750,20 +2768,35 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 return
             }
             self.log("蓝牙远离车辆（\(name)），自动停止 CarPlay")
-            self.stop()
+            self.stop(allowInstrumentAutoRestart: true)
         }
         bikeDepartureStopWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
     }
     private func beginBikeWakeupWindow() {
         endBikeWakeupWindow()
-        bikeWakeupDeadline = ProcessInfo.processInfo.systemUptime + 45
-        if bikeWakeupBackgroundTask == .invalid {
-            bikeWakeupBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "BikeProximityWakeup") { [weak self] in
-                self?.endBikeWakeupWindow()
+        // 延长近车唤醒窗口至 90 秒（每 1.5 秒探测一次），兼容车机热点启动与 iPhone 自动加入 Wi-Fi 需要 20～45 秒的场景。
+        bikeWakeupDeadline = ProcessInfo.processInfo.systemUptime + 90
+        if !running, keepAliveSwitch.isOn, !keepAlive.isRunning {
+            // 临时开启静音保活顶过 iOS 后台 28 秒挂起限制；起投成功、离开蓝牙或 90 秒超时后自动关闭，平时仍零耗电。
+            if keepAlive.start() {
+                bikeWakeupHoldingKeepAlive = true
             }
         }
-        bikeWakeupTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+        if bikeWakeupBackgroundTask == .invalid {
+            bikeWakeupBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "BikeProximityWakeup") { [weak self] in
+                guard let self else { return }
+                if self.bikeWakeupBackgroundTask != .invalid {
+                    UIApplication.shared.endBackgroundTask(self.bikeWakeupBackgroundTask)
+                    self.bikeWakeupBackgroundTask = .invalid
+                }
+                // 若临时保活未生效，才结束唤醒窗口；若已靠 keepAlive 保持后台，继续等到 90 秒。
+                if !self.bikeWakeupHoldingKeepAlive {
+                    self.endBikeWakeupWindow()
+                }
+            }
+        }
+        bikeWakeupTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             guard let self else { return }
             let needsZeehoReconnect = self.zeehoNeedsReconnect
             if (self.running && !needsZeehoReconnect) || ProcessInfo.processInfo.systemUptime >= self.bikeWakeupDeadline {
@@ -2777,6 +2810,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private func endBikeWakeupWindow() {
         bikeWakeupTimer?.invalidate()
         bikeWakeupTimer = nil
+        if bikeWakeupHoldingKeepAlive {
+            bikeWakeupHoldingKeepAlive = false
+            if !running {
+                keepAlive.stop()
+            }
+        }
         if bikeWakeupBackgroundTask != .invalid {
             UIApplication.shared.endBackgroundTask(bikeWakeupBackgroundTask)
             bikeWakeupBackgroundTask = .invalid

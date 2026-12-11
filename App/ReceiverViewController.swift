@@ -2703,7 +2703,13 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var zeehoNeedsReconnect: Bool {
         guard running, outputMode.zeehoProfile != nil else { return false }
         let text = zeehoStatus.text ?? ""
-        return text.contains("失败") || text.contains("超时") || text.contains("自动重连")
+        // ZeehoOutput 内置 2 秒自动重连循环；不要在「极核正在自动重连…」期间强行 stop+restart，避免与刚建好的 TCP10922 握手打架。
+        return text.contains("失败") || text.contains("超时")
+    }
+    private var isZeehoActivelyStreaming: Bool {
+        guard running, outputMode.zeehoProfile != nil else { return false }
+        let text = zeehoStatus.text ?? ""
+        return text.contains("正在投屏") || text.contains("仪表已连接")
     }
     private func handleWiFiPathChange() {
         refreshNetworkAddresses()
@@ -2739,6 +2745,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let work = DispatchWorkItem { [weak self] in
             guard let self, !BikeProximityWakeup.shared.isConnected else { return }
             guard self.running, self.supportsInstrumentAutoStart else { return }
+            if self.isZeehoActivelyStreaming, ReceiverConfiguration.wifiIPv4Address() != nil {
+                self.log("蓝牙暂时断开（\(name)），但仪表投屏仍在线，保持投屏不中断")
+                return
+            }
             self.log("蓝牙远离车辆（\(name)），自动停止 CarPlay")
             self.stop()
         }

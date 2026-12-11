@@ -169,7 +169,8 @@ final class ZeehoOutput {
                     if attempt == 1 {
                         currentConnection = lock.withLock { connection }
                     } else {
-                        let next = TailingConnection(localIP: localAddress, targetIP: targetAddress,
+                        let reconnectLocalIP = ReceiverConfiguration.wifiIPv4Address() ?? localAddress
+                        let next = TailingConnection(localIP: reconnectLocalIP, targetIP: targetAddress,
                             profile: profile, phone: phone, qianjiang: qianjiang, onInput: onInput, log: onLog)
                         lock.withLock { connection = next }
                         currentConnection = next

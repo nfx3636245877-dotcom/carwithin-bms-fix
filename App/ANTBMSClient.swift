@@ -74,7 +74,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         pendingSelection?.family ?? savedFamily ?? .ant
     }
     var freshReading: ANTBMSReading? {
-        let maxAge: TimeInterval = selectedFamily == .ant ? 12 : 8
+        let maxAge: TimeInterval = selectedFamily == .ant ? 20 : 8
         guard let sample, sample.isFresh(at: ProcessInfo.processInfo.systemUptime, maximumAge: maxAge) else { return nil }
         return sample.reading
     }
@@ -491,9 +491,10 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             let firstTimeout: Double
             if selectedFamily == .yanyang { firstTimeout = 30.0 }
             else if selectedFamily == .jbd { firstTimeout = 25.0 }
-            else if selectedFamily == .ant, links.count > 1 { firstTimeout = 5.0 }
+            else if selectedFamily == .ant, links.count > 1 { firstTimeout = 10.0 }
+            else if selectedFamily == .ant { firstTimeout = 18.0 }
             else { firstTimeout = 12.0 }
-            let steadyTimeout=selectedFamily == .ant ? 20.0:12.0
+            let steadyTimeout=selectedFamily == .ant ? 25.0:12.0
             if now-(lastValidAt ?? channelAt)>(lastValidAt == nil ? firstTimeout:steadyTimeout){
                 if let error=parser.error{onLog?(error)}
                 if lastValidAt == nil {

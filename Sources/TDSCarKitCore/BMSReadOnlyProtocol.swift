@@ -100,7 +100,7 @@ public final class BMSReadOnlyProtocol {
                 antProbe = .modern
             } else if antProbe == .modern {
                 antModernMisses += 1
-                if antModernMisses >= 2 { antProbe = .legacy; antModernMisses = 0 }
+                if antModernMisses >= 1 { antProbe = .legacy; antModernMisses = 0 }
             } else {
                 antProbe = .modern
             }

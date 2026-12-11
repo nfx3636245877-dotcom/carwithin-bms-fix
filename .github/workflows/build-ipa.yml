@@ -45,10 +45,10 @@ jobs:
                       print("Extracted:", name)
           PY
           rm -f /tmp/official.ipa
-          # Stage NinebotDash v1.7.0 (GPL-3.0) theme engine & assets as a local Swift Package
+          # Stage NinebotDash v1.7.1 (GPL-3.0) theme engine, HotTheme marketplace & assets as a local Swift Package
           rm -rf Vendor/NinebotDash
           mkdir -p Vendor/NinebotDash
-          curl -fL "https://github.com/zyfzsi/NinebotDash/archive/refs/tags/v1.7.0.tar.gz" -o /tmp/ninebotdash.tar.gz
+          curl -fL "https://github.com/zyfzsi/NinebotDash/archive/refs/tags/v1.7.1.tar.gz" -o /tmp/ninebotdash.tar.gz
           tar -xzf /tmp/ninebotdash.tar.gz --strip-components=1 -C Vendor/NinebotDash
           rm -f /tmp/ninebotdash.tar.gz
           if [ -f Vendor/NinebotDash/NOTICE ]; then
@@ -89,9 +89,9 @@ jobs:
         run: |
           set -euo pipefail
           TAG="v${APP_VER}-bms-fix"
-          TITLE="NFX car ${TAG}（完整移植 NinebotDash 1.7.0 全 31 套主题 + 蓝牙近车唤醒 + BMS 修复）"
+          TITLE="NFX car ${TAG}（升级 NinebotDash 1.7.1 主题市场 + 热加载 EVA/库洛米 + 蓝牙唤醒 + BMS 修复）"
           cat <<'EOF' > /tmp/release-notes.md
-          基于原作者 @xmz28 开源项目 [xmz28/CarWithin](https://github.com/xmz28/CarWithin)（GPL-3.0-or-later），并完整集成原作者 @Fancy 开源项目 [zyfzsi/NinebotDash](https://github.com/zyfzsi/NinebotDash) `v1.7.0`（GPL-3.0-only，保留完整 NOTICE 声明）的全套 31 款仪表盘主题引擎与高清素材。
+          基于原作者 @xmz28 开源项目 [xmz28/CarWithin](https://github.com/xmz28/CarWithin)（GPL-3.0-or-later），并完整集成原作者 @Fancy 开源项目 [zyfzsi/NinebotDash](https://github.com/zyfzsi/NinebotDash) `v1.7.1`（GPL-3.0-only，保留完整 NOTICE 声明）的主题引擎、高清素材与 **主题市场热加载引擎**。
 
           > 原仓库地址：https://github.com/xmz28/CarWithin · https://github.com/zyfzsi/NinebotDash
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Integrates NinebotDashCore (https://github.com/zyfzsi/NinebotDash, GPL-3.0-only)
-// into CarWithin's H.264 instrument projection pipeline.
+// Integrates NinebotDashCore v1.7.1 (https://github.com/zyfzsi/NinebotDash, GPL-3.0-only)
+// including built-in themes + HotTheme marketplace into NFX car's H.264 instrument projection pipeline.
 import AVFoundation
 import CoreGraphics
 import CoreImage
@@ -13,15 +13,19 @@ import UIKit
 import UniformTypeIdentifiers
 import VideoToolbox
 
-/// Renders all 31 NinebotDash v1.7.0 themes (official + community) at the active CarWithin
-/// instrument resolution and hardware-encodes them into Annex-B H.264 frames for NativeReceiver.
+/// Renders all built-in NinebotDash v1.7.1 themes + dynamically installed HotThemes
+/// (EVA NERV, RIDE DASH, EVA X1/X2, Kuromi Live2D, MiSport, etc.) at the active instrument
+/// resolution and hardware-encodes them into Annex-B H.264 frames for NativeReceiver.
 final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
     private static let themeKey = "customDashboardNinebotTheme"
     private static let demoModeKey = "customDashboardDemoMode"
+    private static let lowSpeedScaleKey = "customDashboardLowSpeedScale25"
 
     private let renderQueue = DispatchQueue(label: "CarWithin.customDashboard", qos: .userInitiated)
     private let stateLock = NSLock()
-    private let renderer = DashboardRenderer()
+    let hotThemeStore = HotThemeStore()
+    let registryClient = ThemeRegistryClient()
+    private let renderer: DashboardRenderer
     private let wallpaperStore = CustomWallpaperStore()
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
     private let demoGenerator = DemoRideSimulator()
@@ -34,8 +38,9 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
         return q
     }()
 
-    private var themeStorage: DashboardTheme
+    private var selectionStorage: ThemeSelection
     private var demoModeStorage: Bool
+    private var lowSpeedScale25Storage: Bool
 
     private var speedKmh: Double = 0
     private var maxSpeedKmh: Double = 0
@@ -76,26 +81,56 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
     var onLog: ((String) -> Void)?
 
     override init() {
+        self.renderer = DashboardRenderer(hotThemeStore: hotThemeStore)
         let savedRaw = UserDefaults.standard.string(forKey: Self.themeKey)
-        self.themeStorage = savedRaw.flatMap(DashboardTheme.init(rawValue:)) ?? .freedom
+        if let savedRaw, !savedRaw.isEmpty {
+            self.selectionStorage = ThemeSelection.fromSaved(savedRaw) { [hotThemeStore] id in
+                hotThemeStore.isInstalled(id)
+            }
+        } else {
+            self.selectionStorage = .builtin(.freedom)
+        }
         self.demoModeStorage = UserDefaults.standard.bool(forKey: Self.demoModeKey)
+        self.lowSpeedScale25Storage = UserDefaults.standard.bool(forKey: Self.lowSpeedScaleKey)
         super.init()
         locationManager.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
         locationManager.activityType = .automotiveNavigation
-        applySavedWallpaper(for: themeStorage)
+        applySavedWallpaper(for: selectionStorage)
     }
 
-    var theme: DashboardTheme {
-        get { stateLock.withLock { themeStorage } }
+    var selection: ThemeSelection {
+        get { stateLock.withLock { selectionStorage } }
         set {
             stateLock.withLock {
-                themeStorage = newValue
+                selectionStorage = newValue
                 forceNextKeyframe = true
             }
-            UserDefaults.standard.set(newValue.rawValue, forKey: Self.themeKey)
+            UserDefaults.standard.set(newValue.storageKey, forKey: Self.themeKey)
             applySavedWallpaper(for: newValue)
         }
+    }
+
+    /// Backwards-compatible accessor for built-in theme callers.
+    var theme: DashboardTheme {
+        get { selection.builtinTheme ?? .freedom }
+        set { selection = .builtin(newValue) }
+    }
+
+    var currentDescriptor: AnyThemeDescriptor {
+        hotThemeStore.descriptor(for: selection)
+    }
+
+    var currentThemeDisplayName: String {
+        currentDescriptor.displayName
+    }
+
+    var currentThemeSupportsWallpaper: Bool {
+        currentDescriptor.capabilities.supportsCustomWallpaper
+    }
+
+    var totalInstalledThemeCount: Int {
+        DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count + hotThemeStore.installedThemes().count
     }
 
     var isDemoMode: Bool {
@@ -109,29 +144,111 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    var allOfficialThemes: [DashboardTheme] { DashboardTheme.officialThemes }
-    var allCommunityThemes: [DashboardTheme] { DashboardTheme.communityThemes }
+    var isLowSpeedScale25: Bool {
+        get { stateLock.withLock { lowSpeedScale25Storage } }
+        set {
+            stateLock.withLock {
+                lowSpeedScale25Storage = newValue
+                forceNextKeyframe = true
+            }
+            UserDefaults.standard.set(newValue, forKey: Self.lowSpeedScaleKey)
+        }
+    }
 
-    func importWallpaper(data: Data) throws {
-        let currentTheme = theme
-        let result = try wallpaperStore.saveImportedImage(data: data, for: currentTheme)
+    var currentWallpaperDimStrength: Double {
+        let desc = currentDescriptor
+        return wallpaperStore.config(forThemeId: desc.id).dimStrength
+    }
+
+    func setWallpaperDimStrength(_ value: Double) {
+        let desc = currentDescriptor
+        let clamped = max(0.0, min(0.85, value))
+        var cfg = wallpaperStore.config(forThemeId: desc.id)
+        cfg.dimStrength = clamped
+        let saved = wallpaperStore.updateConfig(
+            cfg,
+            forThemeId: desc.id,
+            supportsCustomWallpaper: desc.capabilities.supportsCustomWallpaper
+        )
+        let img = wallpaperStore.loadImage(forThemeId: desc.id, supportsCustomWallpaper: desc.capabilities.supportsCustomWallpaper)
         renderQueue.async { [weak self] in
             guard let self else { return }
-            self.renderer.setCustomWallpaper(result.image, for: currentTheme, config: result.config)
+            self.renderer.setCustomWallpaper(
+                img,
+                forThemeId: desc.id,
+                supportsCustomWallpaper: desc.capabilities.supportsCustomWallpaper,
+                config: saved
+            )
             self.stateLock.withLock { self.forceNextKeyframe = true }
         }
     }
 
-    private func applySavedWallpaper(for targetTheme: DashboardTheme) {
-        let loaded: (CGImage, CustomWallpaperConfig)? = targetTheme.capabilities.supportsCustomWallpaper
-            ? wallpaperStore.loadImage(for: targetTheme).map { ($0, wallpaperStore.config(for: targetTheme)) }
+    var allOfficialThemes: [DashboardTheme] { DashboardTheme.officialThemes }
+    var allCommunityThemes: [DashboardTheme] { DashboardTheme.communityThemes }
+    var installedHotThemes: [InstalledHotTheme] { hotThemeStore.installedThemes() }
+
+    func importWallpaper(data: Data) throws {
+        let desc = currentDescriptor
+        let result = try wallpaperStore.saveImportedImage(
+            data: data,
+            forThemeId: desc.id,
+            supportsCustomWallpaper: desc.capabilities.supportsCustomWallpaper
+        )
+        renderQueue.async { [weak self] in
+            guard let self else { return }
+            self.renderer.setCustomWallpaper(
+                result.image,
+                forThemeId: desc.id,
+                supportsCustomWallpaper: desc.capabilities.supportsCustomWallpaper,
+                config: result.config
+            )
+            self.stateLock.withLock { self.forceNextKeyframe = true }
+        }
+    }
+
+    func installMarketplaceTheme(_ entry: ThemeRegistryEntry) async throws -> InstalledHotTheme {
+        let downloaded = try await registryClient.downloadTheme(from: entry)
+        let installed = try hotThemeStore.installFromFileMap(
+            downloaded.files,
+            sourceKind: downloaded.sourceKind,
+            sourceURL: downloaded.sourceURL,
+            ownerSlug: downloaded.ownerSlug,
+            subpath: downloaded.subpath,
+            originSubpath: downloaded.originSubpath,
+            sourceRef: downloaded.sourceRef,
+            commitSha: downloaded.commitSha,
+            overrideInstallId: downloaded.overrideInstallId
+        )
+        renderQueue.async { [weak self] in
+            self?.renderer.evictHotThemeSprites(installId: installed.installId)
+            self?.stateLock.withLock { self?.forceNextKeyframe = true }
+        }
+        return installed
+    }
+
+    func uninstallHotTheme(installId: String) {
+        if selection == .hot(installId) {
+            selection = .builtin(.freedom)
+        }
+        hotThemeStore.uninstall(installId: installId)
+        renderQueue.async { [weak self] in
+            self?.renderer.evictHotThemeSprites(installId: installId)
+            self?.stateLock.withLock { self?.forceNextKeyframe = true }
+        }
+    }
+
+    private func applySavedWallpaper(for targetSelection: ThemeSelection) {
+        let desc = hotThemeStore.descriptor(for: targetSelection)
+        let supports = desc.capabilities.supportsCustomWallpaper
+        let loaded: (CGImage, CustomWallpaperConfig)? = supports
+            ? wallpaperStore.loadImage(forThemeId: desc.id, supportsCustomWallpaper: true).map { ($0, wallpaperStore.config(forThemeId: desc.id)) }
             : nil
         renderQueue.async { [weak self] in
             guard let self else { return }
             if let (img, cfg) = loaded {
-                self.renderer.setCustomWallpaper(img, for: targetTheme, config: cfg)
+                self.renderer.setCustomWallpaper(img, forThemeId: desc.id, supportsCustomWallpaper: true, config: cfg)
             } else {
-                self.renderer.setCustomWallpaper(nil, for: nil)
+                self.renderer.setCustomWallpaper(nil, forThemeId: nil, supportsCustomWallpaper: false)
             }
             self.stateLock.withLock { self.forceNextKeyframe = true }
         }
@@ -178,10 +295,10 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
                 return
             }
             let uiImage: UIImage? = autoreleasepool {
-                let currentTheme = self.theme
+                let currentSel = self.selection
                 let profile = Self.makeScreenProfile(width: width, height: height)
                 let snap = self.buildSnapshot(dt: 1.0 / 15.0, dashboardConnected: self.running, forceDemoIfIdle: true)
-                guard let pb = self.renderer.renderPixelBuffer(snapshot: snap, theme: currentTheme, screenProfile: profile) else {
+                guard let pb = self.renderer.renderPixelBuffer(snapshot: snap, selection: currentSel, screenProfile: profile) else {
                     return nil
                 }
                 let ci = CIImage(cvPixelBuffer: pb)
@@ -227,7 +344,7 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
             }
             self.timer = source
             source.resume()
-            self.onLog?("自定义仪表已启动（\(evenW)×\(evenH) @ \(targetFPS) FPS，主题：\(self.theme.displayName)）")
+            self.onLog?("自定义仪表已启动（\(evenW)×\(evenH) @ \(targetFPS) FPS，主题：\(self.currentThemeDisplayName)）")
         }
     }
 
@@ -383,7 +500,9 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
     // MARK: - Snapshot & Encoding
 
     private func buildSnapshot(dt: TimeInterval, dashboardConnected: Bool, forceDemoIfIdle: Bool) -> TelemetrySnapshot {
-        let useDemo = stateLock.withLock { demoModeStorage } || (forceDemoIfIdle && !running)
+        let (useDemo, maxScale): (Bool, Double) = stateLock.withLock {
+            (demoModeStorage || (forceDemoIfIdle && !running), lowSpeedScale25Storage ? 25 : 120)
+        }
         if useDemo {
             let (soc, voltage, power, connected) = stateLock.withLock { (bmsSoc, bmsVoltage, bmsPowerW, bmsConnected) }
             var snap = demoGenerator.advance(
@@ -393,6 +512,7 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
                 includeNavigation: false,
                 includeTirePressure: false
             )
+            snap.maxScaleKmh = maxScale
             if connected {
                 snap.vehicleBatteryPercent = soc
                 snap.vehicleBatteryVoltage = voltage
@@ -430,7 +550,7 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
                 timestamp: Date(),
                 isSimulated: false,
                 dashboardConnected: dashboardConnected,
-                maxScaleKmh: 120
+                maxScaleKmh: maxScale
             )
         }
     }
@@ -447,17 +567,17 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
             let dt = max(1.0 / 60.0, min(0.25, now - lastFrameUptime))
             lastFrameUptime = now
 
-            let (currentTheme, requestedIDR) = stateLock.withLock { () -> (DashboardTheme, Bool) in
+            let (currentSel, requestedIDR) = stateLock.withLock { () -> (ThemeSelection, Bool) in
                 let idr = forceNextKeyframe
                 forceNextKeyframe = false
-                return (themeStorage, idr)
+                return (selectionStorage, idr)
             }
             let profile = cachedScreenProfile ?? Self.makeScreenProfile(width: outputWidth, height: outputHeight)
             let snap = buildSnapshot(dt: dt, dashboardConnected: true, forceDemoIfIdle: false)
 
             guard let pixelBuffer = renderer.renderPixelBuffer(
                 snapshot: snap,
-                theme: currentTheme,
+                selection: currentSel,
                 screenProfile: profile
             ) else { return }
 
@@ -476,7 +596,7 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
     private static func makeScreenProfile(width: Int, height: Int) -> DashScreenProfile {
         DashScreenProfile(
             id: "carwithin_\(width)x\(height)",
-            displayName: "CarWithin \(width)×\(height)",
+            displayName: "NFX car \(width)×\(height)",
             width: Double(width),
             height: Double(height),
             physicalInches: width >= 1200 ? 8.0 : 6.2,
@@ -487,7 +607,7 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
     }
 }
 
-// MARK: - Native Theme Gallery Sheet (replaces nested UIMenu for 100% reliable selection & wallpaper picking)
+// MARK: - Native Theme Gallery + Online Marketplace Sheet
 
 final class CustomDashboardThemePickerViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, PHPickerViewControllerDelegate {
     private let engine: CustomDashboardEngine
@@ -495,13 +615,21 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
     private let onLog: (String) -> Void
 
     private let previewImageView = UIImageView()
-    private let filterControl = UISegmentedControl(items: ["全部", "官方主题", "社区主题"])
+    private let filterControl = UISegmentedControl(items: ["全部", "官方", "社区", "主题市场"])
     private let demoSwitch = UISwitch()
+    private let lowSpeedSwitch = UISwitch()
+    private let dimLabel = UILabel()
+    private let dimSlider = UISlider()
     private let wallpaperButton = UIButton(type: .system)
     private let resetTripButton = UIButton(type: .system)
+    private let marketStatusLabel = UILabel()
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
 
-    private var displayedThemes: [DashboardTheme] = []
+    private var displayedDescriptors: [AnyThemeDescriptor] = []
+    private var marketplaceEntries: [ThemeRegistryEntry] = []
+    private var marketplaceLoading = false
+    private var marketplaceError: String?
+    private var downloadingInstallIds: Set<String> = []
 
     init(engine: CustomDashboardEngine, onChanged: @escaping () -> Void, onLog: @escaping (String) -> Void) {
         self.engine = engine
@@ -514,14 +642,10 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "自定义仪表主题库"
+        title = "主题库与主题市场"
         view.backgroundColor = .systemGroupedBackground
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(closeTapped))
 
-        let allCount = engine.allOfficialThemes.count + engine.allCommunityThemes.count
-        filterControl.setTitle("全部 (\(allCount))", forSegmentAt: 0)
-        filterControl.setTitle("官方 (\(engine.allOfficialThemes.count))", forSegmentAt: 1)
-        filterControl.setTitle("社区 (\(engine.allCommunityThemes.count))", forSegmentAt: 2)
         filterControl.selectedSegmentIndex = 0
         filterControl.addTarget(self, action: #selector(filterChanged), for: .valueChanged)
 
@@ -531,13 +655,32 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
         previewImageView.backgroundColor = .secondarySystemBackground
 
         let demoLabel = UILabel()
-        demoLabel.text = "模拟骑行（静态演示）"
-        demoLabel.font = .preferredFont(forTextStyle: .subheadline)
+        demoLabel.text = "模拟骑行"
+        demoLabel.font = .preferredFont(forTextStyle: .footnote)
         demoSwitch.isOn = engine.isDemoMode
         demoSwitch.addTarget(self, action: #selector(demoToggled), for: .valueChanged)
-        let demoRow = UIStackView(arrangedSubviews: [demoLabel, UIView(), demoSwitch])
-        demoRow.axis = .horizontal
-        demoRow.alignment = .center
+
+        let lowSpeedLabel = UILabel()
+        lowSpeedLabel.text = "25km/h满刻度"
+        lowSpeedLabel.font = .preferredFont(forTextStyle: .footnote)
+        lowSpeedSwitch.isOn = engine.isLowSpeedScale25
+        lowSpeedSwitch.addTarget(self, action: #selector(lowSpeedToggled), for: .valueChanged)
+
+        let switchesRow = UIStackView(arrangedSubviews: [demoLabel, demoSwitch, UIView(), lowSpeedLabel, lowSpeedSwitch])
+        switchesRow.axis = .horizontal
+        switchesRow.alignment = .center
+        switchesRow.spacing = 6
+
+        dimLabel.font = .preferredFont(forTextStyle: .footnote)
+        dimLabel.textColor = .secondaryLabel
+        dimSlider.minimumValue = 0.0
+        dimSlider.maximumValue = 0.80
+        dimSlider.addTarget(self, action: #selector(dimSliderChanged), for: .valueChanged)
+        let dimRow = UIStackView(arrangedSubviews: [dimLabel, dimSlider])
+        dimRow.axis = .horizontal
+        dimRow.alignment = .center
+        dimRow.spacing = 10
+        dimLabel.setContentHuggingPriority(.required, for: .horizontal)
 
         wallpaperButton.configuration = .tinted()
         wallpaperButton.configuration?.title = "选择相册壁纸"
@@ -556,9 +699,14 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
         actionRow.spacing = 10
         actionRow.distribution = .fillEqually
 
-        let headerStack = UIStackView(arrangedSubviews: [previewImageView, filterControl, demoRow, actionRow])
+        marketStatusLabel.font = .preferredFont(forTextStyle: .caption1)
+        marketStatusLabel.textColor = .secondaryLabel
+        marketStatusLabel.numberOfLines = 2
+        marketStatusLabel.isHidden = true
+
+        let headerStack = UIStackView(arrangedSubviews: [previewImageView, filterControl, switchesRow, dimRow, actionRow, marketStatusLabel])
         headerStack.axis = .vertical
-        headerStack.spacing = 10
+        headerStack.spacing = 8
         headerStack.translatesAutoresizingMaskIntoConstraints = false
 
         tableView.dataSource = self
@@ -568,34 +716,92 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
         view.addSubview(headerStack)
         view.addSubview(tableView)
         NSLayoutConstraint.activate([
-            headerStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            headerStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
             headerStack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
             headerStack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
             previewImageView.heightAnchor.constraint(equalTo: previewImageView.widthAnchor, multiplier: 672.0 / 1280.0),
 
-            tableView.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 8),
+            tableView.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 6),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
+        if let cached = engine.registryClient.loadCachedIndex() {
+            marketplaceEntries = cached.themes
+        }
         reloadThemes()
         refreshPreviewAndControls()
     }
 
+    private var isMarketplaceTab: Bool { filterControl.selectedSegmentIndex == 3 }
+
     private func reloadThemes() {
+        let all = engine.hotThemeStore.allDescriptors()
+        let officialCount = all.filter { !$0.isHotLoaded && $0.tier == .official }.count
+        let communityCount = all.filter { !$0.isHotLoaded && $0.tier == .community }.count
+        let hotCount = all.filter { $0.isHotLoaded }.count
+        filterControl.setTitle("全部(\(all.count))", forSegmentAt: 0)
+        filterControl.setTitle("官方(\(officialCount))", forSegmentAt: 1)
+        filterControl.setTitle("社区(\(communityCount))", forSegmentAt: 2)
+        filterControl.setTitle(hotCount > 0 ? "市场(\(hotCount)已装)" : "主题市场", forSegmentAt: 3)
+
         switch filterControl.selectedSegmentIndex {
-        case 1: displayedThemes = engine.allOfficialThemes
-        case 2: displayedThemes = engine.allCommunityThemes
-        default: displayedThemes = engine.allOfficialThemes + engine.allCommunityThemes
+        case 1:
+            displayedDescriptors = all.filter { !$0.isHotLoaded && $0.tier == .official }
+        case 2:
+            displayedDescriptors = all.filter { !$0.isHotLoaded && $0.tier == .community }
+        default:
+            displayedDescriptors = all
+        }
+
+        marketStatusLabel.isHidden = !isMarketplaceTab
+        if isMarketplaceTab {
+            if marketplaceLoading {
+                marketStatusLabel.text = "正在通过国内镜像拉取 NinebotDash-Themes 在线主题市场…"
+            } else if let err = marketplaceError {
+                marketStatusLabel.text = "拉取失败：\(err)（点此或切回重刷）"
+            } else {
+                marketStatusLabel.text = "共 \(marketplaceEntries.count) 套在线热加载主题（EVA 终端 / 初号机 / 贰号机 / 库洛米 / MiSport 等），轻点即可一键下载并应用；左滑已安装项可卸载。"
+            }
         }
         tableView.reloadData()
     }
 
+    private func loadMarketplaceIfNeeded(forceRefresh: Bool = false) {
+        guard !marketplaceLoading else { return }
+        if !forceRefresh, !marketplaceEntries.isEmpty { return }
+        marketplaceLoading = true
+        marketplaceError = nil
+        reloadThemes()
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.engine.registryClient.fetchRegistryIndex(forceRefresh: forceRefresh)
+                await MainActor.run {
+                    self.marketplaceLoading = false
+                    self.marketplaceEntries = result.index.themes
+                    self.marketplaceError = nil
+                    self.reloadThemes()
+                }
+            } catch {
+                await MainActor.run {
+                    self.marketplaceLoading = false
+                    self.marketplaceError = error.localizedDescription
+                    self.reloadThemes()
+                }
+            }
+        }
+    }
+
     private func refreshPreviewAndControls() {
-        let supportsWallpaper = engine.theme.capabilities.supportsCustomWallpaper
+        let supportsWallpaper = engine.currentThemeSupportsWallpaper
         wallpaperButton.isEnabled = supportsWallpaper
         wallpaperButton.configuration?.title = supportsWallpaper ? "选择相册壁纸" : "当前主题不支持壁纸"
+        dimSlider.isEnabled = supportsWallpaper
+        let dim = engine.currentWallpaperDimStrength
+        dimSlider.value = Float(dim)
+        dimLabel.text = String(format: "壁纸压暗 %d%%", Int((dim * 100).rounded()))
         engine.renderPreviewImage(width: 640, height: 336) { [weak self] image in
             guard let self, let image else { return }
             self.previewImageView.image = image
@@ -604,13 +810,35 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
 
     @objc private func closeTapped() { dismiss(animated: true) }
 
-    @objc private func filterChanged() { reloadThemes() }
+    @objc private func filterChanged() {
+        reloadThemes()
+        if isMarketplaceTab {
+            loadMarketplaceIfNeeded(forceRefresh: marketplaceEntries.isEmpty)
+        }
+    }
 
     @objc private func demoToggled() {
         engine.isDemoMode = demoSwitch.isOn
         onChanged()
         refreshPreviewAndControls()
         onLog(engine.isDemoMode ? "已开启自定义仪表模拟骑行" : "已关闭自定义仪表模拟骑行")
+    }
+
+    @objc private func lowSpeedToggled() {
+        engine.isLowSpeedScale25 = lowSpeedSwitch.isOn
+        onChanged()
+        refreshPreviewAndControls()
+        onLog(engine.isLowSpeedScale25 ? "速度表满刻度已切换为 25 km/h" : "速度表满刻度已恢复 120 km/h")
+    }
+
+    @objc private func dimSliderChanged() {
+        let value = Double(dimSlider.value)
+        dimLabel.text = String(format: "壁纸压暗 %d%%", Int((value * 100).rounded()))
+        engine.setWallpaperDimStrength(value)
+        engine.renderPreviewImage(width: 640, height: 336) { [weak self] image in
+            guard let self, let image else { return }
+            self.previewImageView.image = image
+        }
     }
 
     @objc private func resetTripTapped() {
@@ -630,31 +858,119 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
     // MARK: UITableView
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        displayedThemes.count
+        isMarketplaceTab ? marketplaceEntries.count : displayedDescriptors.count
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "theme") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "theme")
-        let item = displayedThemes[indexPath.row]
         var cfg = cell.defaultContentConfiguration()
+
+        if isMarketplaceTab {
+            let entry = marketplaceEntries[indexPath.row]
+            let installed = engine.hotThemeStore.installedTheme(for: entry.installId)
+            let isDownloading = downloadingInstallIds.contains(entry.installId)
+            let isSelected = (engine.selection == .hot(entry.installId))
+            let statusTag: String
+            if isDownloading {
+                statusTag = "下载安装中…"
+            } else if let installed {
+                statusTag = installed.manifest.version == entry.version
+                    ? (isSelected ? "已应用 v\(installed.manifest.version)" : "已安装 v\(installed.manifest.version) · 点此应用")
+                    : "有更新 v\(entry.version) · 点此升级"
+            } else {
+                statusTag = "v\(entry.version) · 点此下载安装"
+            }
+            cfg.text = "\(entry.name)  [\(statusTag)]"
+            cfg.secondaryText = "@\(entry.author) · \(entry.subtitle)"
+            cfg.secondaryTextProperties.color = .secondaryLabel
+            cfg.secondaryTextProperties.numberOfLines = 2
+            cell.contentConfiguration = cfg
+            cell.accessoryType = isSelected ? .checkmark : (installed != nil ? .none : .disclosureIndicator)
+            return cell
+        }
+
+        let item = displayedDescriptors[indexPath.row]
         let badge = item.capabilities.supportsCustomWallpaper ? " · 可换壁纸" : ""
+        let hotBadge = item.isHotLoaded ? " · 热加载" : ""
         cfg.text = item.displayName
-        cfg.secondaryText = "\(item.tier.shortBadge) · \(item.subtitle)\(badge)"
+        cfg.secondaryText = "\(item.tier.shortBadge)\(hotBadge) · \(item.subtitle)\(badge)"
         cfg.secondaryTextProperties.color = .secondaryLabel
         cfg.secondaryTextProperties.numberOfLines = 2
         cell.contentConfiguration = cfg
-        cell.accessoryType = (item == engine.theme) ? .checkmark : .none
+        cell.accessoryType = (item.selection == engine.selection) ? .checkmark : .none
         return cell
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        let item = displayedThemes[indexPath.row]
-        engine.theme = item
+
+        if isMarketplaceTab {
+            let entry = marketplaceEntries[indexPath.row]
+            guard !downloadingInstallIds.contains(entry.installId) else { return }
+            if let installed = engine.hotThemeStore.installedTheme(for: entry.installId),
+               installed.manifest.version == entry.version {
+                engine.selection = .hot(entry.installId)
+                reloadThemes()
+                onChanged()
+                refreshPreviewAndControls()
+                onLog("已应用热加载主题：\(entry.name)")
+                return
+            }
+            downloadingInstallIds.insert(entry.installId)
+            reloadThemes()
+            onLog("正在从主题市场下载安装：\(entry.name)（v\(entry.version)）…")
+            Task { [weak self] in
+                guard let self else { return }
+                do {
+                    let installed = try await self.engine.installMarketplaceTheme(entry)
+                    await MainActor.run {
+                        self.downloadingInstallIds.remove(entry.installId)
+                        self.engine.selection = .hot(installed.installId)
+                        self.reloadThemes()
+                        self.onChanged()
+                        self.refreshPreviewAndControls()
+                        self.onLog("主题市场安装并应用成功：\(installed.manifest.name)")
+                    }
+                } catch {
+                    await MainActor.run {
+                        self.downloadingInstallIds.remove(entry.installId)
+                        self.reloadThemes()
+                        let ac = UIAlertController(title: "主题下载失败", message: error.localizedDescription, preferredStyle: .alert)
+                        ac.addAction(UIAlertAction(title: "好", style: .default))
+                        self.present(ac, animated: true)
+                    }
+                }
+            }
+            return
+        }
+
+        let item = displayedDescriptors[indexPath.row]
+        engine.selection = item.selection
         tableView.reloadData()
         onChanged()
         refreshPreviewAndControls()
         onLog("自定义仪表主题已切换为：\(item.displayName)")
+    }
+
+    func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+        let installId: String?
+        if isMarketplaceTab {
+            let entry = marketplaceEntries[indexPath.row]
+            installId = engine.hotThemeStore.isInstalled(entry.installId) ? entry.installId : nil
+        } else {
+            let item = displayedDescriptors[indexPath.row]
+            installId = item.selection.hotInstallId
+        }
+        guard let targetId = installId else { return nil }
+        let delete = UIContextualAction(style: .destructive, title: "卸载") { [weak self] _, _, done in
+            self?.engine.uninstallHotTheme(installId: targetId)
+            self?.reloadThemes()
+            self?.onChanged()
+            self?.refreshPreviewAndControls()
+            self?.onLog("已卸载热加载主题：\(targetId)")
+            done(true)
+        }
+        return UISwipeActionsConfiguration(actions: [delete])
     }
 
     // MARK: PHPickerViewControllerDelegate

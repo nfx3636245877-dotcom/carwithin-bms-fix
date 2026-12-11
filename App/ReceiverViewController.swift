@@ -993,8 +993,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         carLifeCard.addArrangedSubview(carLifeSettings)
         stack.addArrangedSubview(carLifeCard)
 
-        configureConnectionCard(customDashboardCard, title: "自定义仪表盘（NinebotDash 全 31 主题）", symbol: "gauge.with.needle", color: .systemTeal,
-            instructions: "完整内置 NinebotDash 1.7.0 全部 31 套官方与社区主题（含自由高达、流萤、极光弦澜、脉冲档域等），投屏中可随时一键秒切 CarPlay 与自定义仪表，自动联动已连 BMS 电量与功率。",
+        configureConnectionCard(customDashboardCard, title: "自定义仪表盘（NinebotDash 1.7.1 + 主题市场）", symbol: "gauge.with.needle", color: .systemTeal,
+            instructions: "内置 31 套官方与社区主题 + 在线「主题市场」一键热加载（EVA 终端 / 初号机 / 贰号机 / 库洛米 Live2D / MiSport 等），支持 0% 压暗通透壁纸与 25 km/h 满刻度，投屏中随时秒切不断连。",
             status: customDashboardStatus)
         customDashboardPreview.contentMode = .scaleAspectFill
         customDashboardPreview.clipsToBounds = true
@@ -5305,10 +5305,10 @@ extension ReceiverViewController: PHPickerViewControllerDelegate {
     }
 
     private func refreshCustomDashboardCard() {
-        let theme = customDashboard.theme
-        let total = customDashboard.allOfficialThemes.count + customDashboard.allCommunityThemes.count
+        let themeName = customDashboard.currentThemeDisplayName
+        let total = customDashboard.totalInstalledThemeCount
         var cfg = customDashboardThemeButton.configuration ?? .tinted()
-        cfg.title = "选择主题与壁纸：\(theme.displayName)（共 \(total) 套）"
+        cfg.title = "主题与市场：\(themeName)（已装 \(total) 套）"
         cfg.image = UIImage(systemName: "paintbrush.pointed.fill")
         cfg.imagePadding = 6
         customDashboardThemeButton.configuration = cfg
@@ -5320,7 +5320,7 @@ extension ReceiverViewController: PHPickerViewControllerDelegate {
             bmsText = "BMS 未连接"
         }
         let demoBadge = customDashboard.isDemoMode ? " · 模拟骑行中" : ""
-        let modeText = isCustomDashboardMode ? "当前画面：自定义仪表（\(theme.displayName)\(demoBadge)）" : "当前画面：CarPlay 导航"
+        let modeText = isCustomDashboardMode ? "当前画面：自定义仪表（\(themeName)\(demoBadge)）" : "当前画面：CarPlay 导航"
         customDashboardStatus.text = "\(modeText) · \(bmsText)"
     }
 

@@ -59,6 +59,8 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
     private var encoder: H264Encoder?
     private var outputWidth: Int = 1280
     private var outputHeight: Int = 672
+    private var targetFPS: Int = 25
+    private var lastEncoderRecoveryAt: TimeInterval = 0
     private var cachedScreenProfile: DashScreenProfile?
     private var forceNextKeyframe = false
     private var frameIndex: Int64 = 0
@@ -113,16 +115,25 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
     func importWallpaper(data: Data) throws {
         let currentTheme = theme
         let result = try wallpaperStore.saveImportedImage(data: data, for: currentTheme)
-        renderer.setCustomWallpaper(result.image, for: currentTheme, config: result.config)
+        renderQueue.async { [weak self] in
+            guard let self else { return }
+            self.renderer.setCustomWallpaper(result.image, for: currentTheme, config: result.config)
+            self.stateLock.withLock { self.forceNextKeyframe = true }
+        }
     }
 
     private func applySavedWallpaper(for targetTheme: DashboardTheme) {
-        if targetTheme.capabilities.supportsCustomWallpaper,
-           let img = wallpaperStore.loadImage(for: targetTheme) {
-            let cfg = wallpaperStore.config(for: targetTheme)
-            renderer.setCustomWallpaper(img, for: targetTheme, config: cfg)
-        } else {
-            renderer.setCustomWallpaper(nil, for: nil)
+        let loaded: (CGImage, CustomWallpaperConfig)? = targetTheme.capabilities.supportsCustomWallpaper
+            ? wallpaperStore.loadImage(for: targetTheme).map { ($0, wallpaperStore.config(for: targetTheme)) }
+            : nil
+        renderQueue.async { [weak self] in
+            guard let self else { return }
+            if let (img, cfg) = loaded {
+                self.renderer.setCustomWallpaper(img, for: targetTheme, config: cfg)
+            } else {
+                self.renderer.setCustomWallpaper(nil, for: nil)
+            }
+            self.stateLock.withLock { self.forceNextKeyframe = true }
         }
     }
 
@@ -195,31 +206,16 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
             self.stopOnRenderQueue()
             self.outputWidth = evenW
             self.outputHeight = evenH
+            self.targetFPS = targetFPS
+            self.lastEncoderRecoveryAt = 0
             self.cachedScreenProfile = Self.makeScreenProfile(width: evenW, height: evenH)
             self.frameIndex = 0
             self.startedAt = Date()
             self.lastFrameUptime = ProcessInfo.processInfo.systemUptime
             self.running = true
 
-            let pixels = evenW * evenH
-            let bitrate = max(2_500_000, min(6_000_000, pixels * 5))
-            do {
-                self.encoder = try H264Encoder(
-                    width: evenW,
-                    height: evenH,
-                    fps: targetFPS,
-                    bitrate: bitrate,
-                    prioritizeQuality: false,
-                    profileLevel: kVTProfileLevel_H264_Baseline_AutoLevel
-                ) { [weak self] result in
-                    guard let self else { return }
-                    if case .success(let frame) = result {
-                        self.onEncodedFrame?(frame.data, frame.isKeyframe)
-                    }
-                }
-            } catch {
+            if !self.rebuildEncoderOnRenderQueue(logErrors: true) {
                 self.running = false
-                self.onLog?("自定义仪表编码器启动失败：\(error.localizedDescription)")
                 return
             }
 
@@ -232,6 +228,51 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
             self.timer = source
             source.resume()
             self.onLog?("自定义仪表已启动（\(evenW)×\(evenH) @ \(targetFPS) FPS，主题：\(self.theme.displayName)）")
+        }
+    }
+
+    @discardableResult
+    private func rebuildEncoderOnRenderQueue(logErrors: Bool) -> Bool {
+        encoder?.invalidate()
+        encoder = nil
+        let pixels = outputWidth * outputHeight
+        let bitrate = max(2_500_000, min(6_000_000, pixels * 5))
+        do {
+            encoder = try H264Encoder(
+                width: outputWidth,
+                height: outputHeight,
+                fps: targetFPS,
+                bitrate: bitrate,
+                prioritizeQuality: false,
+                profileLevel: kVTProfileLevel_H264_Baseline_AutoLevel
+            ) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let frame):
+                    self.onEncodedFrame?(frame.data, frame.isKeyframe)
+                case .failure:
+                    self.renderQueue.async { [weak self] in
+                        self?.recoverEncoderIfNeededOnRenderQueue()
+                    }
+                }
+            }
+            stateLock.withLock { forceNextKeyframe = true }
+            return true
+        } catch {
+            if logErrors {
+                onLog?("自定义仪表编码器启动失败：\(error.localizedDescription)")
+            }
+            return false
+        }
+    }
+
+    private func recoverEncoderIfNeededOnRenderQueue() {
+        guard running else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastEncoderRecoveryAt >= 0.6 else { return }
+        lastEncoderRecoveryAt = now
+        if rebuildEncoderOnRenderQueue(logErrors: false) {
+            onLog?("自定义仪表编码器已自动恢复（防锁屏/切后台卡死）")
         }
     }
 
@@ -395,7 +436,12 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
     }
 
     private func renderAndEncodeFrame(fps: Int) {
-        guard running, let encoder else { return }
+        guard running else { return }
+        if encoder == nil {
+            recoverEncoderIfNeededOnRenderQueue()
+            guard encoder != nil else { return }
+        }
+        guard let encoder else { return }
         autoreleasepool {
             let now = ProcessInfo.processInfo.systemUptime
             let dt = max(1.0 / 60.0, min(0.25, now - lastFrameUptime))
@@ -418,7 +464,12 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
             let pts = CMTime(value: frameIndex, timescale: CMTimeScale(fps))
             let forceIDR = requestedIDR || (frameIndex % Int64(fps) == 0)
             frameIndex += 1
-            try? encoder.encode(pixelBuffer, presentationTime: pts, forceKeyframe: forceIDR)
+            do {
+                try encoder.encode(pixelBuffer, presentationTime: pts, forceKeyframe: forceIDR)
+            } catch {
+                // iOS 锁屏/切后台/弹出系统相册会使 VTCompressionSession 失效（-12903），立即重建编码器恢复出画。
+                recoverEncoderIfNeededOnRenderQueue()
+            }
         }
     }
 

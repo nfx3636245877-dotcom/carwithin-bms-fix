@@ -923,10 +923,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         heroStack.axis = .vertical; heroStack.spacing = 12
         heroStack.isLayoutMarginsRelativeArrangement = true
         heroStack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 18, leading: 18, bottom: 18, trailing: 18)
-        heroStack.backgroundColor = .secondarySystemGroupedBackground
-        heroStack.layer.cornerRadius = 24; heroStack.layer.cornerCurve = .continuous
-        heroStack.layer.borderWidth = 0.5
-        heroStack.layer.borderColor = UIColor.separator.withAlphaComponent(0.35).cgColor
+        applyFrostedGlass(to: heroStack, cornerRadius: 24)
         let stack = UIStackView(arrangedSubviews: [heroStack])
         configureSettingsControls()
         if #available(iOS 17.0, *) {
@@ -1185,7 +1182,17 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         logView.heightAnchor.constraint(equalToConstant: 220).isActive = true
         transportProbeButton.addTarget(self, action: #selector(testSameDeviceTransport), for: .touchUpInside)
         stack.axis = .vertical; stack.spacing = 16; stack.translatesAutoresizingMaskIntoConstraints = false
+        let glassBackdrop = AmbientGlassBackdropView()
+        glassBackdrop.translatesAutoresizingMaskIntoConstraints = false
+        view.insertSubview(glassBackdrop, at: 0)
+        NSLayoutConstraint.activate([
+            glassBackdrop.topAnchor.constraint(equalTo: view.topAnchor),
+            glassBackdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            glassBackdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            glassBackdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
         let scroll = UIScrollView(); scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.backgroundColor = .clear
         scroll.keyboardDismissMode = .interactive
         scroll.panGestureRecognizer.require(toFail: videoSurface.touchOwnershipGestureRecognizer)
         view.addSubview(scroll); scroll.addSubview(stack)
@@ -1762,16 +1769,42 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         guard let host = HTTPSConfiguration.host(address: address) else { return nil }
         return "https://\(host):\(port)"
     }
+    private func applyFrostedGlass(to card: UIStackView, cornerRadius: CGFloat) {
+        card.backgroundColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.06)
+                : UIColor.white.withAlphaComponent(0.42)
+        }
+        card.layer.cornerRadius = cornerRadius
+        card.layer.cornerCurve = .continuous
+        card.clipsToBounds = true
+        card.layer.borderWidth = 0.75
+        card.layer.borderColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.20)
+                : UIColor.white.withAlphaComponent(0.75)
+        }.cgColor
+        if card.subviews.first(where: { $0.tag == 91042 }) == nil {
+            let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+            blur.tag = 91042
+            blur.isUserInteractionEnabled = false
+            blur.translatesAutoresizingMaskIntoConstraints = false
+            card.insertSubview(blur, at: 0)
+            NSLayoutConstraint.activate([
+                blur.topAnchor.constraint(equalTo: card.topAnchor),
+                blur.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+                blur.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+                blur.bottomAnchor.constraint(equalTo: card.bottomAnchor)
+            ])
+        }
+    }
+
     private func configureOutputCard(_ card: UIStackView) {
         card.axis = .vertical
         card.spacing = 12
         card.isLayoutMarginsRelativeArrangement = true
         card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 18, leading: 18, bottom: 18, trailing: 18)
-        card.backgroundColor = .secondarySystemGroupedBackground
-        card.layer.cornerRadius = 22
-        card.layer.cornerCurve = .continuous
-        card.layer.borderWidth = 0.5
-        card.layer.borderColor = UIColor.separator.withAlphaComponent(0.35).cgColor
+        applyFrostedGlass(to: card, cornerRadius: 22)
     }
 
     @discardableResult
@@ -5564,3 +5597,71 @@ private final class InstrumentQRScannerViewController: UIViewController, DataSca
     }
 }
 #endif
+
+/// 呼应 3D 毛玻璃仪表图标的环境渐变微光底层，配合卡片 `UIVisualEffectView(.systemUltraThinMaterial)` 呈现原生毛玻璃质感。
+private final class AmbientGlassBackdropView: UIView {
+    private let baseGradient = CAGradientLayer()
+    private let cyanGlow = CAGradientLayer()
+    private let violetGlow = CAGradientLayer()
+    private let tealGlow = CAGradientLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        baseGradient.startPoint = CGPoint(x: 0.1, y: 0.0)
+        baseGradient.endPoint = CGPoint(x: 0.9, y: 1.0)
+        layer.addSublayer(baseGradient)
+
+        for glow in [cyanGlow, violetGlow, tealGlow] {
+            glow.type = .radial
+            glow.startPoint = CGPoint(x: 0.5, y: 0.5)
+            glow.endPoint = CGPoint(x: 1.0, y: 1.0)
+            layer.addSublayer(glow)
+        }
+        updatePalette()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        baseGradient.frame = bounds
+        let side = max(bounds.width, bounds.height)
+        cyanGlow.frame = CGRect(x: -side * 0.25, y: -side * 0.18, width: side * 0.9, height: side * 0.9)
+        violetGlow.frame = CGRect(x: bounds.width - side * 0.55, y: bounds.height * 0.16, width: side * 0.95, height: side * 0.95)
+        tealGlow.frame = CGRect(x: -side * 0.20, y: bounds.height * 0.55, width: side * 0.85, height: side * 0.85)
+        CATransaction.commit()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            updatePalette()
+        }
+    }
+
+    private func updatePalette() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        if dark {
+            baseGradient.colors = [
+                UIColor(red: 0.03, green: 0.05, blue: 0.10, alpha: 1).cgColor,
+                UIColor(red: 0.06, green: 0.09, blue: 0.18, alpha: 1).cgColor,
+                UIColor(red: 0.09, green: 0.06, blue: 0.16, alpha: 1).cgColor
+            ]
+            cyanGlow.colors = [UIColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 0.30).cgColor, UIColor.clear.cgColor]
+            violetGlow.colors = [UIColor(red: 0.66, green: 0.33, blue: 0.97, alpha: 0.28).cgColor, UIColor.clear.cgColor]
+            tealGlow.colors = [UIColor(red: 0.08, green: 0.72, blue: 0.65, alpha: 0.22).cgColor, UIColor.clear.cgColor]
+        } else {
+            baseGradient.colors = [
+                UIColor(red: 0.92, green: 0.95, blue: 1.00, alpha: 1).cgColor,
+                UIColor(red: 0.95, green: 0.93, blue: 1.00, alpha: 1).cgColor,
+                UIColor(red: 0.92, green: 0.96, blue: 0.98, alpha: 1).cgColor
+            ]
+            cyanGlow.colors = [UIColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 0.28).cgColor, UIColor.clear.cgColor]
+            violetGlow.colors = [UIColor(red: 0.75, green: 0.52, blue: 0.99, alpha: 0.24).cgColor, UIColor.clear.cgColor]
+            tealGlow.colors = [UIColor(red: 0.18, green: 0.83, blue: 0.75, alpha: 0.20).cgColor, UIColor.clear.cgColor]
+        }
+    }
+}

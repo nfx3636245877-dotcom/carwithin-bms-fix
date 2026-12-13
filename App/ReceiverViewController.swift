@@ -851,7 +851,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "NFX car"
-        navigationItem.largeTitleDisplayMode = .never
+        navigationController?.navigationBar.prefersLargeTitles = true
+        navigationItem.largeTitleDisplayMode = .always
         view.backgroundColor = .systemGroupedBackground
         navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "gearshape.fill"), style: .plain, target: self, action: #selector(toggleSettings))
         navigationItem.rightBarButtonItem?.accessibilityLabel = CWL("设置")
@@ -886,35 +887,46 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         connectionHelp.font = .preferredFont(forTextStyle: .body)
         connectionHelp.textColor = .secondaryLabel; connectionHelp.numberOfLines = 0
         receiverPicker.configuration = .bordered(); receiverPicker.showsMenuAsPrimaryAction = true
-        let heroIcon = UIImageView(image: UIImage(systemName: "car.side.fill"))
+        let heroIcon = UIImageView(image: UIImage(named: "AppIcon") ?? UIImage(systemName: "gauge.with.dots.needle.67percent"))
         heroIcon.tintColor = .systemBlue
-        heroIcon.contentMode = .scaleAspectFit
-        heroIcon.widthAnchor.constraint(equalToConstant: 48).isActive = true
-        heroIcon.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        heroIcon.contentMode = .scaleAspectFill
+        heroIcon.layer.cornerRadius = 11
+        heroIcon.layer.cornerCurve = .continuous
+        heroIcon.clipsToBounds = true
+        heroIcon.widthAnchor.constraint(equalToConstant: 42).isActive = true
+        heroIcon.heightAnchor.constraint(equalToConstant: 42).isActive = true
+        heading.font = .systemFont(ofSize: 22, weight: .bold)
         let titleStack = UIStackView(arrangedSubviews: [heroIcon, heading])
-        titleStack.axis = .horizontal; titleStack.alignment = .center; titleStack.spacing = 14
+        titleStack.axis = .horizontal; titleStack.alignment = .center; titleStack.spacing = 12
+        explanation.isHidden = true
+        connectionHelp.isHidden = true
+        networkSummary.font = .preferredFont(forTextStyle: .footnote)
+        networkSummary.textColor = .secondaryLabel
         let statusIcon = UIImageView(image: UIImage(systemName: "circle.fill"))
         statusIcon.tintColor = .systemBlue
         statusIcon.contentMode = .scaleAspectFit
-        statusIcon.widthAnchor.constraint(equalToConstant: 9).isActive = true
-        statusIcon.heightAnchor.constraint(equalToConstant: 9).isActive = true
+        statusIcon.widthAnchor.constraint(equalToConstant: 8).isActive = true
+        statusIcon.heightAnchor.constraint(equalToConstant: 8).isActive = true
+        statusLabel.font = .preferredFont(forTextStyle: .subheadline)
         let statusRow = UIStackView(arrangedSubviews: [statusIcon, statusLabel])
         statusRow.axis = .horizontal; statusRow.alignment = .center; statusRow.spacing = 8
         statusRow.isLayoutMarginsRelativeArrangement = true
-        statusRow.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
-        statusRow.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.1)
-        statusRow.layer.cornerRadius = 12; statusRow.layer.cornerCurve = .continuous
+        statusRow.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14)
+        statusRow.backgroundColor = UIColor.tertiarySystemFill
+        statusRow.layer.cornerRadius = 14; statusRow.layer.cornerCurve = .continuous
         startupHint.font = .preferredFont(forTextStyle: .footnote)
         startupHint.textColor = .secondaryLabel
         startupHint.numberOfLines = 0
         startupHint.adjustsFontForContentSizeCategory = true
         startupHint.isHidden = true
-        let heroStack = UIStackView(arrangedSubviews: [titleStack, explanation, statusRow, startupHint, connectionHelp, receiverPicker, networkSummary])
-        heroStack.axis = .vertical; heroStack.spacing = 14
+        let heroStack = UIStackView(arrangedSubviews: [titleStack, statusRow, startupHint, receiverPicker, networkSummary])
+        heroStack.axis = .vertical; heroStack.spacing = 12
         heroStack.isLayoutMarginsRelativeArrangement = true
-        heroStack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 22, leading: 20, bottom: 22, trailing: 20)
+        heroStack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 18, leading: 18, bottom: 18, trailing: 18)
         heroStack.backgroundColor = .secondarySystemGroupedBackground
         heroStack.layer.cornerRadius = 24; heroStack.layer.cornerCurve = .continuous
+        heroStack.layer.borderWidth = 0.5
+        heroStack.layer.borderColor = UIColor.separator.withAlphaComponent(0.35).cgColor
         let stack = UIStackView(arrangedSubviews: [heroStack])
         configureSettingsControls()
         if #available(iOS 17.0, *) {
@@ -923,13 +935,31 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         applyAppearance()
         refreshVideoOutputSummary()
 
-        startButton.configuration = .filled(); startButton.setTitle(CWL("启动本机 CarPlay"), for: .normal)
+        var carPlayBtnCfg = UIButton.Configuration.filled()
+        carPlayBtnCfg.title = CWL("CarPlay")
+        carPlayBtnCfg.image = UIImage(systemName: "play.fill")
+        carPlayBtnCfg.imagePadding = 7
+        carPlayBtnCfg.cornerStyle = .large
+        carPlayBtnCfg.baseBackgroundColor = .systemBlue
+        carPlayBtnCfg.contentInsets = NSDirectionalEdgeInsets(top: 16, leading: 12, bottom: 16, trailing: 12)
+        startButton.configuration = carPlayBtnCfg
         startButton.addTarget(self, action: #selector(toggleReceiver), for: .touchUpInside)
-        startButton.configuration?.cornerStyle = .large
-        startButton.configuration?.image = UIImage(systemName: "play.fill")
-        startButton.configuration?.imagePadding = 8
-        startButton.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 18, leading: 24, bottom: 18, trailing: 24)
-        heroStack.addArrangedSubview(startButton)
+
+        var dashBtnCfg = UIButton.Configuration.filled()
+        dashBtnCfg.title = "独立仪表"
+        dashBtnCfg.image = UIImage(systemName: "gauge.with.needle")
+        dashBtnCfg.imagePadding = 7
+        dashBtnCfg.cornerStyle = .large
+        dashBtnCfg.baseBackgroundColor = .systemTeal
+        dashBtnCfg.contentInsets = NSDirectionalEdgeInsets(top: 16, leading: 12, bottom: 16, trailing: 12)
+        customDashboardStartButton.configuration = dashBtnCfg
+        customDashboardStartButton.addTarget(self, action: #selector(toggleStandaloneDashboard), for: .touchUpInside)
+
+        let dualLaunchRow = UIStackView(arrangedSubviews: [startButton, customDashboardStartButton])
+        dualLaunchRow.axis = .horizontal
+        dualLaunchRow.spacing = 10
+        dualLaunchRow.distribution = .fillEqually
+        heroStack.addArrangedSubview(dualLaunchRow)
 
         let browserIcon = UIImageView(image: UIImage(systemName: "globe"))
         browserIcon.tintColor = .systemGreen; browserIcon.contentMode = .scaleAspectFit
@@ -995,31 +1025,31 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         carLifeCard.addArrangedSubview(carLifeSettings)
         stack.addArrangedSubview(carLifeCard)
 
-        configureConnectionCard(customDashboardCard, title: "自定义仪表盘（NinebotDash 1.7.1 + 主题市场）", symbol: "gauge.with.needle", color: .systemTeal,
-            instructions: "内置 31 套官方与社区主题 + 在线「主题市场」一键热加载（EVA 终端 / 初号机 / 贰号机 / 库洛米 Live2D / MiSport 等），支持 0% 压暗通透壁纸与 25 km/h 满刻度，投屏中随时秒切不断连。",
+        configureConnectionCard(customDashboardCard, title: "仪表主题与市场", symbol: "gauge.with.needle", color: .systemTeal,
+            instructions: "",
             status: customDashboardStatus)
         customDashboardPreview.contentMode = .scaleAspectFill
         customDashboardPreview.clipsToBounds = true
-        customDashboardPreview.layer.cornerRadius = 12
+        customDashboardPreview.layer.cornerRadius = 16
+        customDashboardPreview.layer.cornerCurve = .continuous
         customDashboardPreview.backgroundColor = .secondarySystemBackground
+        customDashboardPreview.isUserInteractionEnabled = true
+        customDashboardPreview.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(openCustomDashboardThemePicker)))
         customDashboardPreview.heightAnchor.constraint(equalTo: customDashboardPreview.widthAnchor, multiplier: 672.0 / 1280.0).isActive = true
         customDashboardCard.addArrangedSubview(customDashboardPreview)
         customDashboardModeControl.selectedSegmentIndex = isCustomDashboardMode ? 1 : 0
         customDashboardModeControl.addTarget(self, action: #selector(customDashboardModeChanged), for: .valueChanged)
         customDashboardCard.addArrangedSubview(customDashboardModeControl)
         customDashboardThemeButton.configuration = .tinted()
+        customDashboardThemeButton.configuration?.cornerStyle = .large
         customDashboardThemeButton.addTarget(self, action: #selector(openCustomDashboardThemePicker), for: .touchUpInside)
         customDashboardCard.addArrangedSubview(customDashboardThemeButton)
-        customDashboardStartButton.configuration = .filled()
-        customDashboardStartButton.configuration?.baseBackgroundColor = .systemTeal
-        customDashboardStartButton.addTarget(self, action: #selector(toggleStandaloneDashboard), for: .touchUpInside)
-        customDashboardCard.addArrangedSubview(customDashboardStartButton)
         refreshCustomDashboardCard()
         refreshCustomDashboardPreview()
         stack.addArrangedSubview(customDashboardCard)
 
-        configureConnectionCard(zeehoCard, title: "极核仪表连接", symbol: "scooter", color: .systemBlue,
-            instructions: CWL("先在 NFX car 点“启动本机 CarPlay”。若仪表没出画，保持 NFX car 运行，再去极核 APP 打开仪表投屏导航。仪表出画后立刻切回或划掉极核 APP。"), status: zeehoCardStatus)
+        configureConnectionCard(zeehoCard, title: "极核仪表", symbol: "scooter", color: .systemBlue,
+            instructions: CWL("连上仪表 Wi-Fi 后一键起投；未出画时可打开极核 APP 投屏导航再划掉。"), status: zeehoCardStatus)
         let zeehoSettings = UIButton(type: .system)
         zeehoSettings.configuration = .tinted()
         zeehoSettings.configuration?.title = CWL("连接设置")
@@ -1734,12 +1764,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
     private func configureOutputCard(_ card: UIStackView) {
         card.axis = .vertical
-        card.spacing = 10
+        card.spacing = 12
         card.isLayoutMarginsRelativeArrangement = true
-        card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 16, leading: 18, bottom: 16, trailing: 18)
+        card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 18, leading: 18, bottom: 18, trailing: 18)
         card.backgroundColor = .secondarySystemGroupedBackground
-        card.layer.cornerRadius = 20
+        card.layer.cornerRadius = 22
         card.layer.cornerCurve = .continuous
+        card.layer.borderWidth = 0.5
+        card.layer.borderColor = UIColor.separator.withAlphaComponent(0.35).cgColor
     }
 
     @discardableResult
@@ -1758,7 +1790,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         header.spacing = 8; header.alignment = .center
         let help = UILabel()
         help.text = instructions
-        help.font = .preferredFont(forTextStyle: .subheadline)
+        help.font = .preferredFont(forTextStyle: .footnote)
+        help.textColor = .tertiaryLabel
+        help.isHidden = instructions.isEmpty
         status.font = .preferredFont(forTextStyle: .footnote)
         status.textColor = .secondaryLabel
         for label in [help, status] {
@@ -2964,7 +2998,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         refreshVideoOutputSummary()
         startButton.isEnabled = identity != nil
         startButton.configuration?.image = UIImage(systemName: "play.fill")
-        startButton.setTitle(remote ? CWL("连接到 iPad") : local ? CWL("启动本机 CarPlay") : CWL("启动 CarPlay 接收屏"), for: .normal)
+        startButton.setTitle(remote ? CWL("连 iPad") : local ? CWL("CarPlay") : CWL("接收屏"), for: .normal)
         statusLabel.text = identity == nil ? CWL("需要导入 MFi 身份") : remote ? CWL("请选择接收端") : CWL("准备就绪")
         refreshCurrentNetwork(requestPermission: false)
     }
@@ -5378,16 +5412,18 @@ extension ReceiverViewController: PHPickerViewControllerDelegate {
         customDashboardThemeButton.configuration = cfg
 
         var startCfg = customDashboardStartButton.configuration ?? .filled()
+        startCfg.cornerStyle = .large
+        startCfg.contentInsets = NSDirectionalEdgeInsets(top: 16, leading: 12, bottom: 16, trailing: 12)
         if standaloneDashboardRunning {
-            startCfg.title = "停止独立仪表投屏"
-            startCfg.image = UIImage(systemName: "stop.circle.fill")
+            startCfg.title = "停止仪表"
+            startCfg.image = UIImage(systemName: "stop.fill")
             startCfg.baseBackgroundColor = .systemRed
         } else {
-            startCfg.title = "单独启动仪表投屏（不启 CarPlay）"
-            startCfg.image = UIImage(systemName: "play.circle.fill")
+            startCfg.title = "独立仪表"
+            startCfg.image = UIImage(systemName: "gauge.with.needle")
             startCfg.baseBackgroundColor = .systemTeal
         }
-        startCfg.imagePadding = 6
+        startCfg.imagePadding = 7
         customDashboardStartButton.configuration = startCfg
 
         let bmsText: String

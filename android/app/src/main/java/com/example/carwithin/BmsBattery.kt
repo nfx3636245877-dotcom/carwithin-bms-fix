@@ -302,7 +302,7 @@ internal class BmsBattery(private val context: Context, private val overlay: (Bm
         mutable.value = mutable.value.copy(connected = selection.label, address = selection.device.address, status = "连接中")
         gatt = runCatching { selection.device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE) }.getOrNull()
         if (gatt == null) disconnect("无法连接，请检查蓝牙权限")
-        else main.postDelayed(timeout, 12000)
+        else main.postDelayed(timeout, 18000)
     }
 
     private val callback = object : BluetoothGattCallback() {

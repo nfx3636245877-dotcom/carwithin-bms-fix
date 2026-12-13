@@ -99,9 +99,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.heightIn
@@ -474,13 +478,48 @@ class MainActivity : ComponentActivity() {
                 }
             }
         } else {
+            val isDark = isSystemInDarkTheme()
+            val ambientBg = if (isDark) {
+                Brush.linearGradient(
+                    colors = listOf(UiColor(0xFF070B18), UiColor(0xFF0F172A), UiColor(0xFF151026))
+                )
+            } else {
+                Brush.linearGradient(
+                    colors = listOf(UiColor(0xFFEAF2FF), UiColor(0xFFF3EEFF), UiColor(0xFFEBF6F8))
+                )
+            }
+            Box(Modifier.fillMaxSize().background(ambientBg)) {
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                UiColor(0xFF38BDF8).copy(alpha = if (isDark) 0.24f else 0.26f),
+                                UiColor.Transparent
+                            ),
+                            center = Offset(180f, 180f),
+                            radius = 700f,
+                        )
+                    )
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                UiColor(0xFFA855F7).copy(alpha = if (isDark) 0.22f else 0.20f),
+                                UiColor.Transparent
+                            ),
+                            center = Offset(920f, 820f),
+                            radius = 780f,
+                        )
+                    )
+                )
             Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
+                containerColor = UiColor.Transparent,
                 topBar = {
-                    Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
+                    Box(Modifier.fillMaxWidth().background(UiColor.Transparent)
                         .statusBarsPadding().heightIn(min = 58.dp).padding(horizontal = 16.dp)) {
                         val title = when (page) {
-                            Page.HOME -> "CarWithin"
+                            Page.HOME -> "NFX car"
                             Page.SETTINGS -> "设置"
                             Page.OUTPUT -> "输出设置"
                             Page.VEHICLES -> "车辆配对"
@@ -727,7 +766,7 @@ class MainActivity : ComponentActivity() {
                                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Image(painterResource(R.drawable.carwithin_ios_icon), null,
                                                 Modifier.size(76.dp).clip(RoundedCornerShape(16.dp)))
-                                            Text("CarWithin", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+                                            Text("NFX car", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
                                             Text("版本 ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）",
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             Text("在 Android 手机上运行本机 CarLife，并把画面投送到兼容仪表。",
@@ -784,6 +823,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
             }
         }
         result?.let { detail ->
@@ -926,18 +966,20 @@ class MainActivity : ComponentActivity() {
         Group {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(ImageVector.vectorResource(R.drawable.ic_output_screen), null, tint = colors.primary,
-                        modifier = Modifier.size(32.dp))
+                    Image(
+                        painterResource(R.drawable.carwithin_ios_icon), null,
+                        modifier = Modifier.size(42.dp).clip(RoundedCornerShape(11.dp)),
+                    )
                     Column(Modifier.weight(1f)) {
-                        Text("本机 CarLife", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        Text("版本 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall,
+                        Text("本机 CarLife", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("NFX car · v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant)
                     }
                 }
-                Text("使用兼容的车联组件运行 CarLife，并在本机查看画面。",
-                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                Surface(color = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
-                    shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(color = if (isSystemInDarkTheme()) UiColor.White.copy(alpha = 0.10f) else UiColor.White.copy(alpha = 0.65f),
+                    contentColor = colors.onSurface,
+                    border = BorderStroke(0.6.dp, if (isSystemInDarkTheme()) UiColor.White.copy(alpha = 0.14f) else UiColor.White.copy(alpha = 0.85f)),
+                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(8.dp).background(colors.primary, CircleShape))
@@ -1342,7 +1384,7 @@ class MainActivity : ComponentActivity() {
             AlertDialog(onDismissRequest = { editingVehicle = false }, title = { Text("车辆名称") },
                 text = {
                     androidx.compose.material3.OutlinedTextField(vehicleName, { vehicleName = it.take(40) },
-                        singleLine = true, label = { Text("CarWithin 内的显示名称") })
+                        singleLine = true, label = { Text("NFX car 内的显示名称") })
                 },
                 confirmButton = {
                     TextButton(onClick = { service.setVehicleLabel(vehicleName); editingVehicle = false }) { Text("保存") }
@@ -1511,7 +1553,15 @@ internal fun Group(
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         if (title != null) Text(title, Modifier.padding(horizontal = 18.dp),
             style = titleStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Surface(shape = RoundedCornerShape(25.dp), color = MaterialTheme.colorScheme.surface) {
+        val dark = isSystemInDarkTheme()
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = if (dark) UiColor.White.copy(alpha = 0.08f) else UiColor.White.copy(alpha = 0.62f),
+            border = BorderStroke(
+                0.8.dp,
+                if (dark) UiColor.White.copy(alpha = 0.20f) else UiColor.White.copy(alpha = 0.88f),
+            ),
+        ) {
             Column(Modifier.fillMaxWidth(), content = content)
         }
     }

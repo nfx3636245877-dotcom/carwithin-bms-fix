@@ -44,7 +44,7 @@ jobs:
         run: |
           ./gradlew assembleDebug --stacktrace
           VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-          APK_NAME="CarWithin-Android-${VERSION}-bms-fix.apk"
+          APK_NAME="NFX-car-Android-${VERSION}-bms-fix.apk"
           mkdir -p ../dist-android
           cp app/build/outputs/apk/debug/app-debug.apk "../dist-android/${APK_NAME}"
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
@@ -54,7 +54,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CarWithin-Android-APK
+          name: NFX-car-Android-APK
           path: dist-android/*.apk
 
       - name: Publish Android GitHub Release
@@ -62,14 +62,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="android-v${VERSION}-bms-fix"
-          TITLE="CarWithin Android ${TAG}"
+          TITLE="NFX car Android ${TAG}（毛玻璃极简 UI + 新图标 + BMS 稳定性优化）"
           APK_PATH="dist-android/${APK_NAME}"
-          NOTES="基于原项目 @xmz28 / xmz28/CarWithin Android 1.0.10 同步构建（${TAG}）：
-          - 新增极核全系车把按键联动 CarLife（0x10350 方向键/确认/返回/主页/切歌/语音透传至 CarLife 硬件按键）
-          - 包含极核 AE2 Pro 5 寸、SE+、AE4i Pro+、AE5i Pro 及 20+ 仪表档位，叠加 0x10350 防断连与 1024×484/488 尺寸兼容
-          - 包含完整多品牌 BMS 卡片、骑行记录电压趋势与多品牌 CarLife 切换"
+          NOTES="基于原项目 @xmz28 / xmz28/CarWithin Android 同步构建（${TAG}）：
+          - 同步改名为 NFX car 并更换 3D 毛玻璃仪表图标
+          - 升级苹果原生风格毛玻璃卡片 UI 与蓝紫环境微光背景（深浅色自适应）
+          - 同步放宽蚂蚁 BMS 蓝牙连接与读取超时（18s），减少高帧率投屏并发下的误超时
+          - 保留极核全系车把按键联动 CarLife、20+ 仪表档位及完整多品牌 BMS 卡片与骑行记录"
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" "${APK_PATH}" --clobber
+            gh release edit "${TAG}" --title "${TITLE}" --notes "${NOTES}"
           else
             gh release create "${TAG}" "${APK_PATH}" --title "${TITLE}" --notes "${NOTES}"
           fi

@@ -21,7 +21,8 @@ internal enum class LocalCarLifeHost(
     OPPO("OPPO Car+", "com.oplus.ocar"),
     XIAOMI("小米 CarWith", "com.miui.carlink", protocolMinor = 1, defersChannels = true, officialDeviceInfo = true),
     VIVO_JOVI("vivo Jovi InCar", "com.vivo.carlauncher"),
-    BAIDU_CARLIFE("百度 CarLife+", "com.baidu.carlife");
+    BAIDU_CARLIFE("百度 CarLife+", "com.baidu.carlife"),
+    HONOR("荣耀车联（实验）", "com.hihonor.auto");
 
     fun launch(activity: Activity, log: (String) -> Unit) {
         fun open(intent: Intent?) = intent != null && runCatching { activity.startActivity(intent) }.isSuccess
@@ -54,10 +55,14 @@ internal enum class LocalCarLifeHost(
                 if (opened) log("已打开 vivo Jovi InCar，请连接蓝牙设备并点击「开始连接」")
                 else log("请在 vivo 智能车载中手动打开无线连接")
             }
+            HONOR -> {
+                menu()
+                log("请先连接蓝牙设备，再在荣耀车联中打开「无线 WLAN 连接」并点击「开始连接」")
+            }
             BAIDU_CARLIFE -> {
                 if (component("com.baidu.carlife.CarlifeActivity") || menu()) {
                     log("已打开百度 CarLife+，等待本机连接")
-                } else log("请手动打开百度 CarLife+，再返回 CarWithin")
+                } else log("请手动打开百度 CarLife+，再返回 NFX car")
             }
         }
     }
@@ -80,9 +85,9 @@ internal enum class LocalCarLifeHost(
         }
 
         fun honorAdapterNeedsSeparateHost(hasPackage: (String) -> Boolean): Boolean =
-            hasPackage(HONOR_CARLIFE_ADAPTER) && installed(hasPackage).isEmpty()
+            hasPackage(HONOR_CARLIFE_ADAPTER) && resolve(null, installed(hasPackage)) == null
 
         fun resolve(preferred: LocalCarLifeHost?, available: List<LocalCarLifeHost>): LocalCarLifeHost? =
-            preferred?.takeIf { it in available } ?: available.firstOrNull()
+            preferred?.takeIf { it in available } ?: available.firstOrNull { it != HONOR }
     }
 }

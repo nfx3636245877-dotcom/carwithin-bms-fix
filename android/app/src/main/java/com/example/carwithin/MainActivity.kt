@@ -446,15 +446,17 @@ class MainActivity : ComponentActivity() {
         }
         BackHandler(page != Page.HOME) { back() }
         val inFullscreen = (page == Page.FULLSCREEN || floatingPreview) && service != null
-        val preserveVirtualIme = inFullscreen && fullAmapEnabled
-        DisposableEffect(preserveVirtualIme) {
-            if (preserveVirtualIme) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-            } else {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-            }
+        val previewVisible = inFullscreen ||
+            (page == Page.HOME && service != null && state.carLifeRunning && state.pictureReady)
+        val hasModal = result != null || releaseDetails != null || downloadingUpdate != null
+        val preserveVirtualIme = previewVisible && fullAmapEnabled && !hasModal
+        // Keep Home eligible for Back while the preview's input method belongs to the virtual display.
+        val previewFocusFlag = if (inFullscreen) WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            else WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+        DisposableEffect(preserveVirtualIme, previewFocusFlag) {
+            if (preserveVirtualIme) window.addFlags(previewFocusFlag)
             onDispose {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+                if (preserveVirtualIme) window.clearFlags(previewFocusFlag)
             }
         }
         if (inFullscreen) {
@@ -986,8 +988,10 @@ class MainActivity : ComponentActivity() {
                         Text(
                             when {
                                 state.carLifeRunning -> state.source
-                                else -> selectedHost?.title ?: if (honorAdapterNeedsHost)
-                                    "荣耀内置转换盒不支持同机连接" else "需要兼容车联组件"
+                                selectedHost != null -> selectedHost?.title.orEmpty()
+                                LocalCarLifeHost.HONOR in installedHosts -> "请在设置中选择荣耀车联（实验）"
+                                honorAdapterNeedsHost -> "荣耀内置转换盒不支持同机连接"
+                                else -> "需要兼容车联组件"
                             },
                             style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
                         )
@@ -995,7 +999,8 @@ class MainActivity : ComponentActivity() {
                 }
                 if (!state.carLifeRunning && selectedHost == null && honorAdapterNeedsHost) {
                     Text(
-                        "请在荣耀应用市场安装独立百度 CarLife+（包名 com.baidu.carlife），再返回重试。",
+                        if (LocalCarLifeHost.HONOR in installedHosts) "可手动选择荣耀车联，也可安装独立百度 CarLife+。"
+                        else "请在荣耀应用市场安装独立百度 CarLife+（包名 com.baidu.carlife），再返回重试。",
                         color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                     )
                 }

@@ -147,6 +147,7 @@ internal class EasyConnBleLink(
     private var routeDelivered = false
     private var deliveredRemoteIp: String? = null
     private var buildNetRetries = 0
+    private var buildNetRetryPending = false
     private var p2pStarted = false
     private var apInfoSent = false
     private var p2pManager: WifiP2pManager? = null
@@ -160,6 +161,13 @@ internal class EasyConnBleLink(
     }
     private val writeTimeout = Runnable {
         fail("亿连仪表蓝牙写入超时")
+    }
+    private val buildNetRetry = Runnable {
+        buildNetRetryPending = false
+        if (!closed && !p2pStarted) {
+            buildNetRetries++
+            enqueueFrame(EasyConnBleProtocol.buildNetRequestFrame())
+        }
     }
     private val groupPollTask = object : Runnable {
         override fun run() {
@@ -309,6 +317,8 @@ internal class EasyConnBleLink(
                 EasyConnBleProtocol.CMD_HANDSHAKE_RESP -> {
                     onLog("亿连 BLE：收到握手响应 (0x59, ${frame.payload.size} 字节)，请求建网 (0x50)")
                     onStatus("蓝牙握手成功，正在请求建网…", true)
+                    main.removeCallbacks(buildNetRetry)
+                    buildNetRetryPending = false
                     buildNetRetries = 0
                     enqueueFrame(EasyConnBleProtocol.buildNetRequestFrame())
                 }
@@ -316,18 +326,17 @@ internal class EasyConnBleLink(
                     val status = EasyConnBleProtocol.parseBuildNetStatus(frame.payload)
                     onLog("亿连 BLE：建网响应 (0x50) status=$status")
                     if (status == EasyConnBleProtocol.BUILD_STATUS_NOT_READY) {
-                        if (++buildNetRetries <= 10) {
-                            main.postDelayed({
-                                if (!closed && !p2pStarted) {
-                                    enqueueFrame(EasyConnBleProtocol.buildNetRequestFrame())
-                                }
-                            }, 350)
+                        if (p2pStarted || buildNetRetryPending) continue
+                        if (buildNetRetries < 10) {
+                            buildNetRetryPending = main.postDelayed(buildNetRetry, 350)
                         } else {
                             fail("仪表未就绪建网（status=-1），请重新进入仪表 WIFI 连接页")
                         }
                     } else if (status == EasyConnBleProtocol.BUILD_STATUS_PHONE_P2P_GO || status == 0) {
                         if (!p2pStarted) {
                             p2pStarted = true
+                            main.removeCallbacks(buildNetRetry)
+                            buildNetRetryPending = false
                             startP2pGroup()
                         }
                     } else {

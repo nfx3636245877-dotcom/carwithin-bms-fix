@@ -747,12 +747,42 @@ class MainActivity : ComponentActivity() {
                                     Group("电池") {
                                         Setting(Icons.Outlined.CheckCircle, Green, "电池与 BMS") { page = Page.BATTERY }
                                     }
+                                    var showDouyinDialog by remember { mutableStateOf(false) }
+                                    if (showDouyinDialog) {
+                                        AlertDialog(
+                                            onDismissRequest = { showDouyinDialog = false },
+                                            title = { Text("关注作者 · NFX") },
+                                            text = {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                                ) {
+                                                    Text("抖音号：56543000156", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                                    Image(
+                                                        painterResource(R.drawable.support_douyin),
+                                                        contentDescription = "NFX 抖音二维码",
+                                                        modifier = Modifier.fillMaxWidth().aspectRatio(602f / 900f).clip(RoundedCornerShape(14.dp)),
+                                                    )
+                                                }
+                                            },
+                                            confirmButton = {
+                                                TextButton(onClick = {
+                                                    val cm = getSystemService(android.content.ClipboardManager::class.java)
+                                                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("douyin", "56543000156"))
+                                                    showDouyinDialog = false
+                                                }) { Text("复制抖音号") }
+                                            },
+                                            dismissButton = {
+                                                TextButton(onClick = { showDouyinDialog = false }) { Text("关闭") }
+                                            },
+                                        )
+                                    }
                                     Group("支持") {
-                                        Setting(Icons.Outlined.FavoriteBorder, Red, "关注作者", "抖音", external = true) { open("https://v.douyin.com/x64M2NbYj0A/") }
+                                        Setting(Icons.Outlined.FavoriteBorder, Red, "关注作者", "抖音 · NFX") { showDouyinDialog = true }
                                         Rule()
-                                        Setting(ImageVector.vectorResource(R.drawable.ic_support_coffee), Orange, "请我喝杯咖啡", "支付宝") {
+                                        Setting(ImageVector.vectorResource(R.drawable.ic_support_coffee), Orange, "请我喝杯咖啡", "微信赞赏") {
                                             supportRoot = Page.COFFEE
-                                            coffeeFromSettings = true
+                                            coffeeFromSettings = false
                                             page = Page.COFFEE
                                         }
                                         Rule()

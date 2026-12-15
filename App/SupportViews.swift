@@ -338,11 +338,7 @@ final class DeveloperSupportViewController: UITableViewController {
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        // Only the first coffee-entry visit opens Alipay automatically, including across app launches.
-        if openAlipayOnEntry && !UserDefaults.standard.bool(forKey: Self.didAutoOpenAlipayKey) {
-            UserDefaults.standard.set(true, forKey: Self.didAutoOpenAlipayKey)
-            openAlipay()
-        }
+        // 仅展示微信赞赏码，不再自动跳转旧支付宝链接。
     }
     @objc private func showInformation() { navigationController?.pushViewController(SupportInformationViewController(), animated: true) }
     override func numberOfSections(in tableView: UITableView) -> Int { 3 }
@@ -373,9 +369,7 @@ final class DeveloperSupportViewController: UITableViewController {
         }
         let custom: UIView
         if indexPath.section == 1 {
-            let cards = UIStackView(arrangedSubviews: [paymentCard(wechat: true), paymentCard(wechat: false)])
-            cards.axis = .horizontal; cards.spacing = 12; cards.distribution = .fillEqually
-            custom = cards
+            custom = paymentCard(wechat: true)
             cell.backgroundColor = .clear
         } else { custom = DeveloperSupport.namesView(DeveloperSupport.groups(in: store.directory)) }
         custom.translatesAutoresizingMaskIntoConstraints = false
@@ -498,4 +492,139 @@ final class DeveloperSupportViewController: UITableViewController {
         present(alert, animated: true)
     }
 
+}
+
+/// 关注作者（NFX 抖音二维码 + 抖音号一键复制与保存）。
+final class AuthorDouyinViewController: UIViewController {
+    private let douyinID = "56543000156"
+    private var saving = false
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = CWL("关注作者")
+        navigationItem.largeTitleDisplayMode = .never
+        view.backgroundColor = .systemGroupedBackground
+
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scroll)
+
+        let card = UIStackView()
+        card.axis = .vertical
+        card.spacing = 14
+        card.alignment = .center
+        card.isLayoutMarginsRelativeArrangement = true
+        card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 22, leading: 20, bottom: 22, trailing: 20)
+        card.backgroundColor = .secondarySystemGroupedBackground
+        card.layer.cornerRadius = 24
+        card.layer.cornerCurve = .continuous
+        card.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(card)
+
+        let nameLabel = UILabel()
+        nameLabel.text = "NFX · 抖音"
+        nameLabel.font = .preferredFont(forTextStyle: .title2)
+        nameLabel.adjustsFontForContentSizeCategory = true
+
+        let idLabel = UILabel()
+        idLabel.text = "抖音号：\(douyinID)"
+        idLabel.font = .monospacedSystemFont(ofSize: 15, weight: .semibold)
+        idLabel.textColor = .secondaryLabel
+
+        let qrView = UIImageView(image: UIImage(named: "support-douyin.png"))
+        qrView.contentMode = .scaleAspectFit
+        qrView.layer.cornerRadius = 16
+        qrView.layer.cornerCurve = .continuous
+        qrView.clipsToBounds = true
+        qrView.translatesAutoresizingMaskIntoConstraints = false
+
+        var copyCfg = UIButton.Configuration.filled()
+        copyCfg.title = "复制抖音号"
+        copyCfg.image = UIImage(systemName: "doc.on.doc")
+        copyCfg.imagePadding = 6
+        copyCfg.cornerStyle = .capsule
+        let copyBtn = UIButton(configuration: copyCfg, primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
+            UIPasteboard.general.string = self.douyinID
+            self.notice("已复制抖音号", "抖音号 \(self.douyinID) 已复制，打开抖音搜索即可关注 NFX。")
+        })
+
+        var saveCfg = UIButton.Configuration.tinted()
+        saveCfg.title = "保存二维码"
+        saveCfg.image = UIImage(systemName: "arrow.down.to.line")
+        saveCfg.imagePadding = 6
+        saveCfg.cornerStyle = .capsule
+        let saveBtn = UIButton(configuration: saveCfg, primaryAction: UIAction { [weak self] _ in
+            self?.saveDouyinQR()
+        })
+
+        let btnRow = UIStackView(arrangedSubviews: [copyBtn, saveBtn])
+        btnRow.axis = .horizontal
+        btnRow.spacing = 10
+        btnRow.distribution = .fillEqually
+        btnRow.translatesAutoresizingMaskIntoConstraints = false
+
+        var openCfg = UIButton.Configuration.tinted()
+        openCfg.title = "打开抖音 App"
+        openCfg.image = UIImage(systemName: "arrow.up.right")
+        openCfg.imagePadding = 6
+        openCfg.cornerStyle = .capsule
+        let openBtn = UIButton(configuration: openCfg, primaryAction: UIAction { [weak self] _ in
+            guard let url = URL(string: "snssdk1128://") else { return }
+            UIApplication.shared.open(url) { ok in
+                if !ok {
+                    DispatchQueue.main.async {
+                        self?.notice("未检测到抖音 App", "可复制抖音号 \(self?.douyinID ?? "") 或保存二维码后在抖音中扫一扫。")
+                    }
+                }
+            }
+        })
+        openBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        [nameLabel, idLabel, qrView, btnRow, openBtn].forEach { card.addArrangedSubview($0) }
+
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            card.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
+            card.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 20),
+            card.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -20),
+            card.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -20),
+
+            qrView.widthAnchor.constraint(equalTo: card.layoutMarginsGuide.widthAnchor, multiplier: 0.85),
+            qrView.heightAnchor.constraint(equalTo: qrView.widthAnchor, multiplier: 1.495),
+            btnRow.widthAnchor.constraint(equalTo: card.layoutMarginsGuide.widthAnchor),
+            openBtn.widthAnchor.constraint(equalTo: card.layoutMarginsGuide.widthAnchor),
+            copyBtn.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            openBtn.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        ])
+    }
+
+    private func saveDouyinQR() {
+        guard !saving, let image = UIImage(named: "support-douyin.png") else { return }
+        saving = true
+        Task { @MainActor in
+            defer { saving = false }
+            let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard status == .authorized || status == .limited else {
+                notice("无法保存到相册", "请在系统设置中允许 NFX car 添加照片。")
+                return
+            }
+            do {
+                try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.creationRequestForAsset(from: image) }
+                notice("已保存到相册", "打开抖音「扫一扫」从相册选择即可关注 NFX。")
+            } catch {
+                notice("保存失败", error.localizedDescription)
+            }
+        }
+    }
+
+    private func notice(_ title: String, _ message: String) {
+        let ac = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        ac.addAction(UIAlertAction(title: CWL("好"), style: .default))
+        present(ac, animated: true)
+    }
 }

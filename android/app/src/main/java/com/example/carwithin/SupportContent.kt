@@ -112,13 +112,7 @@ internal fun SupportContent(
         store.refresh()?.let { directory = it }
     }
     LaunchedEffect(autoOpenAlipay) {
-        if (autoOpenAlipay) {
-            val prefs = context.getSharedPreferences("developer_support", Context.MODE_PRIVATE)
-            if (!prefs.getBoolean("did_auto_open_alipay", false)) {
-                prefs.edit().putBoolean("did_auto_open_alipay", true).apply()
-                openAlipay()
-            }
-        }
+        // 仅展示微信赞赏码，不再自动跳转旧支付宝链接。
     }
 
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = {
@@ -143,27 +137,9 @@ internal fun SupportContent(
                     }
                 }
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val sideBySide = maxWidth >= 310.dp && LocalDensity.current.fontScale < 1.3f
-                    val wechat: @Composable (Modifier) -> Unit = { modifier ->
-                        PaymentCode("微信赞赏", R.drawable.support_wechat, "微信赞赏码",
-                            if (saving) "正在保存…" else "保存赞赏码", modifier, enabled = !saving,
-                            onClick = ::saveWithPermission, onLongClick = { confirmSave = true })
-                    }
-                    val alipay: @Composable (Modifier) -> Unit = { modifier ->
-                        PaymentCode("支付宝", R.drawable.support_alipay, "支付宝收款码",
-                            "打开支付宝", modifier, onClick = ::openAlipay)
-                    }
-                    if (sideBySide) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            wechat(Modifier.weight(1f))
-                            alipay(Modifier.weight(1f))
-                        }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            wechat(Modifier.fillMaxWidth())
-                            alipay(Modifier.fillMaxWidth())
-                        }
-                    }
+                    PaymentCode("微信赞赏", R.drawable.support_wechat, "微信赞赏码",
+                        if (saving) "正在保存…" else "保存赞赏码", Modifier.fillMaxWidth(), enabled = !saving,
+                        onClick = ::saveWithPermission, onLongClick = { confirmSave = true })
                 }
             } else {
                 Group {

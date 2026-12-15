@@ -8,8 +8,6 @@ public final class BMSReadOnlyProtocol {
     public internal(set) var error: String?
     var ant = ANTBMSProtocol()
     private var antProbe: ANTBMSProtocol.Format = .modern
-    private var antModernSeen = false
-    private var antModernMisses = 0
     private var dl: BMSDLSession?
     var buffer: [UInt8] = []
     var pending: Int?
@@ -17,6 +15,7 @@ public final class BMSReadOnlyProtocol {
     var lastFragment = 0.0
     var nextAt = 0.0
     var step = 0
+    var dalyVariant: Int?
     var values = BMSValues()
     var auxiliaryAt = -Double.infinity
     var mainAt = -Double.infinity
@@ -87,29 +86,24 @@ public final class BMSReadOnlyProtocol {
         return bytes + [bytes.reduce(0, &+)]
     }
     func timedOut(_ now: Double) {
-        let limit: Double = (family == .ant && ant.format != nil) ? 2.5 : 3
-        guard let command = pending, now - sentAt >= limit,
-              !(family == .ant && now - lastFragment < 1.5 && now - sentAt < 6),
+        guard let command = pending, now - sentAt >= 3,
               !(family == .yanyang && !buffer.isEmpty && now - lastFragment < 3 && now - sentAt < 10) else { return }
         pending = nil; buffer.removeAll()
-        if family == .ant { ant.resetBuffer() }
         error = "\(family.shortName) 读取超时"
         switch family {
         case .ant where ant.format == nil:
-            if antModernSeen {
-                antProbe = .modern
-            } else if antProbe == .modern {
-                antModernMisses += 1
-                if antModernMisses >= 1 { antProbe = .legacy; antModernMisses = 0 }
-            } else {
-                antProbe = .modern
-            }
+            antProbe = antProbe == .modern ? .legacy : .modern
         case .yanyang:
             if yyLayout == 0 {
                 if command == 63 { yyProbe += 1 }
                 else if command == 1 && !yyAddressTried { yyAddressTried = true; step = -1 }
                 else { yyLayout = 2; step = 0 }
+            } else {
+                // Resume with live telemetry even if an auxiliary block stops responding.
+                step = 0
             }
+        case .daly where dalyVariant == nil: step = (step + 1) % Self.dalyQueries.count
+        case .tianpower: step = 0 // Return to live status after an unanswered capacity read.
         case .luxing: step = (step + 1) % 4
         case .jbd: authFailed(command: command)
         default: break
@@ -168,6 +162,12 @@ public final class BMSReadOnlyProtocol {
         case .lanbao:
             command = step % 5 == 4 ? 2 : 1
             bytes = Self.withCRC([0xfa,0x50,0x28,0xa0,0x15,0,9] + lanbaoMatch + [UInt8(command),0,UInt8(command == 1 ? 111 : 134)], polynomial: 0xc328, bigEndian: true) + [0xe5]
+        case .daly:
+            command = dalyVariant ?? step
+            bytes = Self.dalyQueries[command]
+        case .tianpower:
+            command = step == 1 ? 0x84 : 0x83
+            bytes = [0x55, 4, UInt8(command), 0xaa]
         case .dl, .xiaoha: return nil // DL is handled by its session; Xiaoha never sends GATT requests.
         }
         guard Self.permits(Data(bytes), family: family) else { halted = true; error = "只读命令校验失败"; return nil }
@@ -184,6 +184,8 @@ public final class BMSReadOnlyProtocol {
     public static func permits(_ data: Data, family: BMSFamily) -> Bool {
         let b = [UInt8](data)
         switch family {
+        case .daly: return Self.dalyQueries.contains(b)
+        case .tianpower: return b == [0x55,4,0x83,0xaa] || b == [0x55,4,0x84,0xaa]
         case .xiaoha: return false
         case .dl: return BMSDLSession.permitsHandshake(data)
         case .ant: return data == ANTBMSProtocol.realtimeRequest || data == ANTBMSProtocol.legacyRealtimeRequest
@@ -216,15 +218,6 @@ public final class BMSReadOnlyProtocol {
             let result = dl.append(data, now: now); error = dl.error; halted = dl.halted; return result
         }
         if family == .ant {
-            if !data.isEmpty {
-                lastFragment = now
-                if !antModernSeen {
-                    let b = [UInt8](data)
-                    for i in 0..<max(0, b.count - 1) where b[i] == 0x7e && (b[i + 1] == 0xa1 || b[i + 1] == 0xc1) {
-                        antModernSeen = true; break
-                    }
-                }
-            }
             let result = ant.append(data)
             if !result.isEmpty { pending = nil; error = nil }
             return result
@@ -250,6 +243,7 @@ public final class BMSReadOnlyProtocol {
     func complete(now: Double) { pending = nil; error = nil; nextAt = now + 0.3 }
     func drain(now: Double) -> [ANTBMSReading] {
         switch family {
+        case .daly, .tianpower: return drainTrialBoard(now)
         case .jbd: return drainJBD(now)
         case .jikong: return drainJK(now)
         case .yanyang: return drainYY(now)

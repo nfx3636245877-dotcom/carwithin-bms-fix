@@ -18,6 +18,8 @@ struct ReceiverConfiguration {
     var ios16CompatInfo = false
     var ios16UntakeScreen = false
     var browserAudio = false
+    var externalMapEnabled = false
+    var usesLocalIOS16Compatibility = false
     var airPlayStreamID: UUID?
     var rightHandDrive = false
     var videoOutputPort: UInt16?

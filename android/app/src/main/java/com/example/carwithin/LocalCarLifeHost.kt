@@ -62,7 +62,7 @@ internal enum class LocalCarLifeHost(
             BAIDU_CARLIFE -> {
                 if (component("com.baidu.carlife.CarlifeActivity") || menu()) {
                     log("已打开百度 CarLife+，等待本机连接")
-                } else log("请手动打开百度 CarLife+，再返回 NFX car")
+                } else log("请手动打开百度 CarLife+，再返回 CarWithin")
             }
         }
     }

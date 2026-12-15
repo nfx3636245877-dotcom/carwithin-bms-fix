@@ -36,6 +36,20 @@ class LocalCarLifeHostTest {
     }
 
     @Test
+    fun honorCarConnectIsVisibleButRequiresExplicitSelection() {
+        val honor = setOf("com.hihonor.auto", "com.baidu.carlife.honor")
+        val hosts = LocalCarLifeHost.installed(honor::contains)
+        assertEquals(listOf(LocalCarLifeHost.HONOR), hosts)
+        assertNull(LocalCarLifeHost.resolve(null, hosts))
+        assertEquals(LocalCarLifeHost.HONOR, LocalCarLifeHost.resolve(LocalCarLifeHost.HONOR, hosts))
+
+        val withBaidu = LocalCarLifeHost.installed((honor + "com.baidu.carlife")::contains)
+        assertEquals(LocalCarLifeHost.BAIDU_CARLIFE, LocalCarLifeHost.resolve(null, withBaidu))
+        assertEquals(LocalCarLifeHost.BAIDU_CARLIFE,
+            LocalCarLifeHost.resolve(LocalCarLifeHost.HONOR, listOf(LocalCarLifeHost.BAIDU_CARLIFE)))
+    }
+
+    @Test
     fun protocolTraitsFollowTheVerifiedHostBehaviour() {
         // OPPO Car+ is the verified baseline: CarLife 4.0, all channels opened before the handshake.
         assertEquals(0, LocalCarLifeHost.OPPO.protocolMinor)

@@ -25,6 +25,27 @@ final class TailingConnection implements AutoCloseable {
     private String phoneId;
     private boolean videoPrefixSent;
     private int easyConnFramesSent;
+    private final Set<String> controlCodes = new LinkedHashSet<>();
+    private final Set<String> mediaCodes = new LinkedHashSet<>();
+    private boolean summaryLogged;
+
+    private synchronized void remember(Set<String> codes, int command) {
+        if (codes.size() < 32) codes.add("0x" + Integer.toHexString(command));
+    }
+
+    private synchronized void logSummary() {
+        if (summaryLogged || (controlCodes.isEmpty() && mediaCodes.isEmpty())) return;
+        summaryLogged = true;
+        listener.log("EasyConn 命令汇总 10922=" + controlCodes + " " + mediaPort() + "=" + mediaCodes);
+    }
+
+    boolean shouldReopen(Exception error) {
+        if (!profile.vogeSr250Gt() || easyConnFramesSent == 0) return false;
+        // A worker closing the video socket can mask the original control/media error.
+        Exception cause = failure != null ? failure : error;
+        return cause instanceof EOFException || cause instanceof SocketTimeoutException || cause instanceof SocketException;
+    }
+    private final List<Socket> rcControls = new CopyOnWriteArrayList<>();
     private volatile Socket reverseControl;
     private boolean switchFrontPending;
     private String pendingSerialResult;
@@ -33,6 +54,9 @@ final class TailingConnection implements AutoCloseable {
     private boolean loggedP2cHeartbeatAck;
     private boolean loggedMediaHeartbeat;
     private boolean zeeho(){return profile.isZeeho();}
+    private boolean qj550Es(){return profile.qj550Es();}
+    private int videoPort(){return profile.zontes150D()?10710:10920;}
+    private int mediaPort(){return profile.zontes150D()?10711:10921;}
     private volatile int mediaWidth,mediaHeight;
     private volatile int reportedWidth,reportedHeight;
     private int loggedTouchSamples;
@@ -53,7 +77,7 @@ final class TailingConnection implements AutoCloseable {
     void start()throws Exception {
         loadIdentity();
         // All listeners must exist before announcing the phone to the instrument.
-        for(int port:new int[]{10922,10921,10920}) {
+        for(int port:new int[]{10922,mediaPort(),videoPort()}) {
             ServerSocket server=track(new ServerSocket());server.setReuseAddress(true);
             try{server.bind(new InetSocketAddress(route.local(),port));}
             catch(BindException e){throw new IOException(brand()+" TCP "+port+"被占用，请退出官方App投屏后重试",e);}
@@ -64,7 +88,7 @@ final class TailingConnection implements AutoCloseable {
             try (Socket s=outbound(10930)) {
                 String packageName=profile.pxcPackage(context.getPackageName());
                 s.getOutputStream().write(TailingProtocol.message(0x70000010,new JSONObject()
-                    .put("phoneType","Android").put("packageName",packageName).toString()));
+                    .put("phoneType",profile.zontes150D()?"iOS":"Android").put("packageName",packageName).toString()));
                 TailingProtocol.Message reply=TailingProtocol.read(s.getInputStream(),zeeho() || profile.easyConn());
                 if(reply.command()!=0x70000011||!json(reply).optBoolean("status"))
                     throw new IOException("仪表未接受投屏连接请求");
@@ -82,7 +106,7 @@ final class TailingConnection implements AutoCloseable {
             if(System.nanoTime()>=deadline)throw new SocketTimeoutException(brand()+"会话未就绪，请退出官方投屏后重试；必要时重新连接仪表");
             Thread.sleep(50);
         }
-        check();listener.log(brand()+"投屏会话已就绪：TCP10920，等待逐帧反馈");
+        check();listener.log(brand()+"投屏会话已就绪：TCP"+videoPort()+"，等待逐帧反馈");
     }
     private void loadIdentity()throws Exception {
         synchronized(TailingConnection.class) {
@@ -104,7 +128,7 @@ final class TailingConnection implements AutoCloseable {
     }
     private Socket outbound(int port)throws IOException {
         Socket s=track(new Socket());if(route.network()!=null)route.network().bindSocket(s);
-        s.bind(new InetSocketAddress(route.local(),0));s.connect(new InetSocketAddress(route.remote(),port),6000);s.setSoTimeout(6000);return s;
+        s.bind(new InetSocketAddress(route.local(),0));s.connect(new InetSocketAddress(route.remote(),port),3000);s.setSoTimeout(3000);return s;
     }
     private void accept(ServerSocket server,int port) {
         try {
@@ -112,7 +136,7 @@ final class TailingConnection implements AutoCloseable {
                 Socket s=track(server.accept());
                 if(!route.remote().equals(s.getInetAddress())){s.close();continue;}
                 s.setTcpNoDelay(true);s.setSoTimeout(10000);
-                if(port==10920){if(video!=null){s.close();continue;}video=s;videoArrived.countDown();listener.log(brand()+" 10920 视频通道已接入");}
+                if(port==videoPort()){if(video!=null){s.close();continue;}video=s;videoArrived.countDown();listener.log(brand()+" "+port+" 视频通道已接入");}
                 else {listener.log(brand()+" "+port+" 通道已接入");threads.execute(()->handle(s,port));}
             }
         }catch(Exception e){
@@ -125,7 +149,7 @@ final class TailingConnection implements AutoCloseable {
     private void handle(Socket s,int port) {
         try {
             if (profile.easyConn()) {
-                if (port==10921) easyConnMedia(s); else easyConnControl(s);
+                if (port==mediaPort()) easyConnMedia(s); else easyConnControl(s);
                 return;
             }
             if(port==10921) { auxiliary(s);return; }
@@ -135,7 +159,7 @@ final class TailingConnection implements AutoCloseable {
                     s.setSoTimeout(0);
                     int first=in.read();
                     if(first<0) throw new EOFException("极核控制连接已关闭");
-                    s.setSoTimeout(10000);
+                    s.setSoTimeout(5000);
                     in.unread(first);
                 }
                 TailingProtocol.Message m=TailingProtocol.read(in,zeeho());int cmd=m.command();String response=null;boolean reply=true;
@@ -160,9 +184,23 @@ final class TailingConnection implements AutoCloseable {
                     case 0x10010:
                         JSONObject info=json(m);
                         String name=info.optString("HUName");
-                        if(zeeho() ? !DeviceCatalog.matchesZeehoHuName(route.target().name(), name)
-                                || !info.optBoolean("supportScreenMirroring")
-                                : !"TL-DASH-V2".equals(name))
+                        boolean mirroring=info.optBoolean("supportScreenMirroring");
+                        // 仅当当前选中的是 550ES 专用档位（profile.qj550Es 标记）才走独立名称校验；
+                        // 不能按热点前缀推断，否则“显示全部”里在其他极核/钱江档手选 qj_moto 热点时会误用本规则。
+                        // 其余 zeeho 档位保持极核原厂规则；两类 zeeho 路径都要求 supportScreenMirroring=true。
+                        boolean qj550Es = qj550Es();
+                        boolean nameOk = zeeho()
+                                ? (qj550Es
+                                    ? DeviceCatalog.matchesQj550EsHuName(route.target().name(), name)
+                                    : DeviceCatalog.matchesZeehoHuName(route.target().name(), name))
+                                : "TL-DASH-V2".equals(name);
+                        // 日志仅记录必要的名称与能力位，不打印 HUID 或完整原始报文（隐私）。
+                        listener.log(brand()+" 0x10010 仪表上报：HUName="+name
+                                +"，supportScreenMirroring="+mirroring
+                                +(qj550Es?"，赛550ES专用档位":""));
+                        // zeeho 路径（含赛 550ES）要求名称匹配且支持投屏；TL-DASH-V2 路径仅校验名称，保持原行为。
+                        boolean capabilityOk = !zeeho() || mirroring;
+                        if(!nameOk || !capabilityOk)
                             throw new IOException("仪表身份或投屏能力与所选配置不一致");
                         String huid=info.optString("HUID");if(huid.isEmpty())throw new IOException("仪表未提供会话身份");
                         instrumentIdentity=huid;response=phoneInfo(huid);identified.countDown();listener.log(brand()+"能力已核对："+name);break;
@@ -314,13 +352,50 @@ final class TailingConnection implements AutoCloseable {
         }
         return out;
     }
+    static boolean isNwtClientInfoAck(StreamProfile profile, int command) {
+        return profile.nwt150Pro2025() && command == 0x10040;
+    }
+
+    // RC401 opens two 10922 channels and only one consumes SWITCH_FRONT.
+    private void showRcScreen() throws IOException {
+        for (Socket channel : rcControls) sendControl(channel, 0x201d0, null);
+    }
+
+    private void renewRcScreen(Socket primary) {
+        try {
+            while (!closed) {
+                Thread.sleep(2000);
+                if (closed) return;
+                sendControl(primary, 0x70000000, null);
+                if (mediaStarted.getCount() == 0) showRcScreen();
+            }
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+        } catch (IOException error) {
+            if (!closed) fail(error);
+        }
+    }
+
     private void easyConnControl(Socket socket) throws Exception {
+        if (profile.rc401()) {
+            synchronized (this) {
+                rcControls.add(socket);
+                if (rcControls.size() == 1) threads.execute(() -> renewRcScreen(socket));
+            }
+        }
         socket.setSoTimeout(0);
         boolean keepaliveStarted = false;
         while (!closed) {
             TailingProtocol.Message request=TailingProtocol.read(socket.getInputStream(),true);
             int command=request.command();
-            if (profile.cfmoto800Mtx() && !keepaliveStarted && (command==0x10000 || command==0x20000)) {
+            remember(controlCodes, command);
+            if (isNwtClientInfoAck(profile, command)) {
+                sendControl(socket, command + 1, request.id(), null);
+                continue;
+            }
+            boolean startsKeepalive = profile.usesMtxHandshake() && (command==0x10000 || command==0x20000)
+                || (profile.qj600Rs() || profile.travel23()) && (command==0x10430 || command==0x10450);
+            if (startsKeepalive && !keepaliveStarted) {
                 keepaliveStarted = true;
                 threads.execute(() -> cfmotoKeepalive(socket));
             }
@@ -345,6 +420,11 @@ final class TailingConnection implements AutoCloseable {
                 }
                 case 0x20000 -> {
                     sendControl(socket,command+1,request.id(),null);
+                    if (profile.zontes150D()) {
+                        sendControl(socket,0x202d0,4,null);
+                        sendControl(socket,0x20020,8,display(2));
+                        continue;
+                    }
                     if (profile.hondaTft() || profile.easyConnBle()) {
                         boolean sendSwitch;
                         String serialResult;
@@ -377,7 +457,8 @@ final class TailingConnection implements AutoCloseable {
                     continue;
                 }
                 case 0x10040,0x10430,0x103b0,0x104a0,0x10630 -> {
-                    if (!profile.hondaWake() && !profile.hondaTft() && !profile.easyConnBle() && !profile.cfmoto800Mtx()) continue;
+                    if (!profile.hondaWake() && !profile.hondaTft() && !profile.rc401() && !profile.easyConnBle() && !profile.usesMtxHandshake() &&
+                        !profile.qj600Rs() && !profile.travel23() && !(profile.ufr150Vvl() && command == 0x10630)) continue;
                     if (command == 0x10040) {
                         if (!logged10040) {
                             logged10040 = true;
@@ -392,8 +473,15 @@ final class TailingConnection implements AutoCloseable {
                     sendControlBytes(socket,command+1,request.id(),easyConnTimeSyncReply(request.payload()));
                     continue;
                 }
+                case 0x10200 -> {
+                    if (!profile.zontes150D()) continue;
+                }
+                case 0x107a0 -> {
+                    if (!profile.ufr150Vvl()) continue;
+                }
                 case 0x10450 -> {
-                    if (!profile.hondaWake() && !profile.hondaTft() && !profile.easyConnBle() && !profile.cfmoto800Mtx()) continue;
+                    if (!profile.hondaWake() && !profile.hondaTft() && !profile.rc401() && !profile.easyConnBle() && !profile.usesMtxHandshake()
+                        && !profile.zontes150D() && !profile.nwt150Pro2025()) continue;
                     listener.log("EasyConn 10922 收到时间同步 0x10450");
                     long now=System.currentTimeMillis();
                     TimeZone zone=TimeZone.getDefault();
@@ -412,23 +500,25 @@ final class TailingConnection implements AutoCloseable {
                         throw new IOException("EasyConn 仪表身份改变");
                     Cipher rsa=Cipher.getInstance("RSA/ECB/PKCS1Padding");
                     rsa.init(Cipher.ENCRYPT_MODE,keys.getPrivate());
+                    byte[] signed = rsa.doFinal(identity.getBytes(StandardCharsets.UTF_8));
+                    if (profile.zontes150D()) signedIdentity = signed;
                     boolean easyRideLike = profile.hondaTft() || profile.easyConnBle();
                     JSONObject replyObj=new JSONObject().put("pxcVersion","1.0.2").put("phoneUUID",phoneId)
                         .put("phoneBrand",Build.BRAND).put("phoneModel",Build.MODEL).put("phoneOs","Android")
                         .put("phoneOsVersion",Build.VERSION.RELEASE).put("package",profile.pxcPackage(context.getPackageName()))
                         .put("versionCode",easyRideLike?100:BuildConfig.VERSION_CODE).put("token",0)
                         .put("pubkey",Base64.encodeToString(keys.getPublic().getEncoded(),Base64.NO_WRAP))
-                        .put("encryptedHUID",Base64.encodeToString(rsa.doFinal(identity.getBytes(StandardCharsets.UTF_8)),Base64.NO_WRAP))
+                        .put("encryptedHUID",Base64.encodeToString(signed,Base64.NO_WRAP))
                         .put("bluetoothName","CarWithin").put("supportH264IFrame",true)
-                        .put("supportFunction",profile.cfmoto800Mtx()?128:(easyRideLike?info.optInt("supportFunction"):0))
+                        .put("supportFunction",profile.usesMtxHandshake()?128:(easyRideLike?info.optInt("supportFunction"):0))
                         .put("appVersionFingerPrint",easyRideLike?"1.0.0":"carwithin");
                     if (profile.easyConnBle()) replyObj.put("supportFunctionEx",0);
-                    if (profile.cfmoto800Mtx()) replyObj.put("supportSyncCorrectTime",false);
+                    if (profile.usesMtxHandshake()) replyObj.put("supportSyncCorrectTime",false);
                     response=replyObj.toString();
                     sendControl(socket,command+1,request.id(),response);
                     instrumentIdentity=identity;
                     identified.countDown();
-                    listener.log("EasyConn 仪表已识别："+identity);
+                    listener.log("EasyConn 仪表身份已核对");
                     continue;
                 }
                 case 0x103e0 -> {
@@ -460,7 +550,8 @@ final class TailingConnection implements AutoCloseable {
                 default -> {
                     listener.log("EasyConn 10922 其他命令 0x" + Integer.toHexString(command) + " (" + request.payload().length + "B)");
                     int high=command & 0xff000000;
-                    if ((!profile.hondaTft() && !profile.easyConnBle() && !profile.cfmoto800Mtx() && profile.transport()!=StreamProfile.Transport.NS150GX_TCP) ||
+                    if ((!profile.hondaTft() && !profile.easyConnBle() && !profile.usesMtxHandshake() && !profile.qj600Rs() &&
+                        !profile.travel23() && profile.transport()!=StreamProfile.Transport.NS150GX_TCP) ||
                         (command & 1)!=0 || high==0x80000000 || high==0x60000000 ||
                         command==0x40010 || command==0x30020 || command==0x30030 ||
                         command==0x30040 || command==0x102b0) continue;
@@ -474,36 +565,47 @@ final class TailingConnection implements AutoCloseable {
         return easyConnCaptureReply(payload,false);
     }
 
-    static byte[] easyConnCaptureReply(byte[] payload,boolean cfmoto800Mtx) throws IOException {
+    static byte[] easyConnCaptureReply(byte[] payload,boolean align16) throws IOException {
         if (payload.length<4) throw new IOException("EasyConn 媒体配置过短");
         ByteBuffer data=ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
         int width=Short.toUnsignedInt(data.getShort()), height=Short.toUnsignedInt(data.getShort());
-        boolean valid=cfmoto800Mtx
+        boolean valid=align16
             ? width>=240 && width<=1920 && height>=240 && height<=1920 && (long)width*height<=1920L*1080L
             : width>=240 && width<=1920 && height>=240 && height<=1080;
         if (!valid) throw new IOException("EasyConn 媒体尺寸无效");
-        int alignedWidth=cfmoto800Mtx?(width&~15):(width&~1);
-        int alignedHeight=cfmoto800Mtx?(height&~15):((height+1)&~1);
+        int alignedWidth=align16?(width&~15):(width&~1);
+        int alignedHeight=align16?(height&~15):((height+1)&~1);
         int encoder=payload.length>=12?data.getInt(8):2;
         return ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN).putInt(encoder==0?2:encoder)
             .putShort((short)alignedWidth).putShort((short)alignedHeight)
             .put(payload.length>=30?payload[29]:(byte)0).array();
     }
 
+    static byte[] travel23CaptureReply(byte[] payload) throws IOException {
+        byte[] reply = Arrays.copyOf(easyConnCaptureReply(payload),8);
+        ByteBuffer sizes = ByteBuffer.wrap(reply).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer request = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
+        sizes.putInt(0,0);
+        sizes.putShort(4,(short)(Short.toUnsignedInt(request.getShort(0)) & ~15));
+        sizes.putShort(6,(short)(Short.toUnsignedInt(request.getShort(2)) & ~15));
+        return reply;
+    }
+
     private void easyConnMedia(Socket socket) throws Exception {
         socket.setSoTimeout(0);
         while (!closed) {
             var request=TailingProtocol.readAuxiliary(socket.getInputStream());
+            remember(mediaCodes, request.command());
             byte[] response;
             switch (request.command()) {
                 case 16 -> {
-                    response=easyConnCaptureReply(request.payload(),profile.cfmoto800Mtx());
-                    if (profile.hondaTft() || profile.transport()==StreamProfile.Transport.NS150LA_TCP || profile.easyConnBle()) {
+                    response=profile.travel23() ? travel23CaptureReply(request.payload()) : profile.zontes150D()
+                        ? zontes150DCaptureReply(request.payload(),signedIdentity)
+                        : easyConnCaptureReply(request.payload(),profile.usesMtxHandshake());
+                    if (profile.rc401() || profile.hondaTft() || profile.transport()==StreamProfile.Transport.NS150LA_TCP || profile.easyConnBle()) {
                         ByteBuffer.wrap(response).order(ByteOrder.LITTLE_ENDIAN).putInt(0,3);
-                        if ((!profile.hondaTft() && !profile.easyConnBle()) || response[8]==0) response=Arrays.copyOf(response,8);
+                        if ((!profile.hondaTft() && !profile.rc401() && !profile.easyConnBle()) || response[8]==0) response=Arrays.copyOf(response,8);
                     }
-                    ByteBuffer rawSize=ByteBuffer.wrap(request.payload()).order(ByteOrder.LITTLE_ENDIAN);
-                    int rawWidth=Short.toUnsignedInt(rawSize.getShort(0)), rawHeight=Short.toUnsignedInt(rawSize.getShort(2));
                     ByteBuffer size=ByteBuffer.wrap(response).order(ByteOrder.LITTLE_ENDIAN);
                     int replyEncoder=size.getInt(0);
                     int width=Short.toUnsignedInt(size.getShort(4)), height=Short.toUnsignedInt(size.getShort(6));
@@ -512,14 +614,8 @@ final class TailingConnection implements AutoCloseable {
                             throw new IOException("EasyConn 会话内媒体尺寸改变");
                         mediaWidth=width;
                         mediaHeight=height;
-                        reportedWidth=rawWidth;
-                        reportedHeight=rawHeight;
                     }
                     listener.log("EasyConn 媒体协商："+width+"×"+height+" encoder="+replyEncoder+" (resp="+response.length+"B)");
-                }
-                case 32 -> {
-                    handleTouchPayload(request.payload());
-                    continue;
                 }
                 case 48 -> response=new byte[]{3,0,0,0,1,0,0,0};
                 case 64 -> {
@@ -540,7 +636,8 @@ final class TailingConnection implements AutoCloseable {
                     continue;
                 }
             }
-            socket.getOutputStream().write(TailingProtocol.auxiliary(request.command()+1,request.token(),response));
+            int token = profile.travel23() && request.command()==16 ? 0 : request.token();
+            socket.getOutputStream().write(TailingProtocol.auxiliary(request.command()+1,token,response));
             if (request.command()==16 && (profile.hondaTft() || profile.easyConnBle())) {
                 Socket p2c;
                 synchronized (this) {
@@ -552,8 +649,26 @@ final class TailingConnection implements AutoCloseable {
                     listener.log("EasyConn → 已发 0x201d0 SWITCH_FRONT");
                 }
             }
+            if (profile.rc401() && (request.command()==16 || request.command()==112)) showRcScreen();
             if (request.command()==112) mediaStarted.countDown();
         }
+    }
+
+    static byte[] zontes150DCaptureReply(byte[] payload, byte[] signed) throws IOException {
+        if (payload.length <= 32 || signed == null) throw new IOException("升仕 150D 媒体身份回显不匹配");
+        byte[] echo;
+        try {
+            // The field may contain NUL padding after the base64 bytes.
+            int end = payload.length;
+            while (end > 32 && payload[end - 1] == 0) end--;
+            echo = java.util.Base64.getDecoder().decode(Arrays.copyOfRange(payload,32,end));
+        } catch (IllegalArgumentException invalid) {
+            throw new IOException("升仕 150D 媒体身份回显格式无效",invalid);
+        }
+        if (!MessageDigest.isEqual(echo,signed)) throw new IOException("升仕 150D 媒体身份回显不匹配");
+        byte[] reply = Arrays.copyOf(easyConnCaptureReply(payload),8);
+        ByteBuffer.wrap(reply).order(ByteOrder.LITTLE_ENDIAN).putInt(2);
+        return reply;
     }
 
     private void auxiliary(Socket s)throws Exception {
@@ -577,7 +692,6 @@ final class TailingConnection implements AutoCloseable {
                     if(mediaStarted.getCount()==0 && (width!=mediaWidth || height!=mediaHeight))
                         throw new IOException(brand()+"仪表在启动后更改媒体尺寸");
                     mediaWidth=width;mediaHeight=height;
-                    reportedWidth=dimensions&65535;reportedHeight=dimensions>>>16;
                     byte[] response=ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(zeeho()?2:1).putShort((short)width).putShort((short)height).array();
                     out.write(TailingProtocol.auxiliary(17,token,response));out.flush();configured=true;
                     listener.log("台铃媒体配置已回应："+payload.length+"字节，身份回显核对通过");break;
@@ -643,35 +757,18 @@ final class TailingConnection implements AutoCloseable {
                 }
             }
         }
-        if (!parsed) {
-            if (loggedTouchSamples < 8) {
-                loggedTouchSamples++;
-                listener.log("反控触摸 0x20（未识别格式，" + payload.length + "B）：" + hex(payload, 24));
-            }
-            return;
-        }
+        if (!parsed) return;
         int refW = reportedWidth > 0 ? reportedWidth : (mediaWidth > 0 ? mediaWidth : profile.width());
         int refH = reportedHeight > 0 ? reportedHeight : (mediaHeight > 0 ? mediaHeight : profile.height());
         float nx = Math.max(0f, Math.min(1f, x / (float) Math.max(refW - 1, 1)));
         float ny = Math.max(0f, Math.min(1f, y / (float) Math.max(refH - 1, 1)));
         int action = (type == 1) ? MotionEvent.ACTION_DOWN : (type == 2 ? MotionEvent.ACTION_MOVE : MotionEvent.ACTION_UP);
-        if (loggedTouchSamples < 5) {
-            loggedTouchSamples++;
-            listener.log("反控触摸 0x20（x=" + x + ", y=" + y + ", slot=" + slot + ", type=" + type + ", ref=" + refW + "×" + refH + "）：" + hex(payload, 24));
-        }
         listener.onTouch(action, nx, ny);
-    }
-
-    private static String hex(byte[] data, int max) {
-        int n = Math.min(data.length, max);
-        StringBuilder sb = new StringBuilder(n * 2);
-        for (int i = 0; i < n; i++) sb.append(String.format(Locale.US, "%02x", data[i] & 0xff));
-        return sb.toString();
     }
 
     void send(byte[] jpeg)throws IOException {
         check();Socket s=video;if(s==null)throw new IOException("台铃视频通道未连接");
-        s.setSoTimeout(12000);
+        s.setSoTimeout(5000);
         TailingProtocol.Auxiliary request=TailingProtocol.readAuxiliary(s.getInputStream());
         if(request.command()!=114||request.payload().length!=0)throw new IOException("台铃逐帧请求格式不匹配");
         TailingProtocol.writeJpeg(s.getOutputStream(),jpeg);
@@ -680,7 +777,7 @@ final class TailingConnection implements AutoCloseable {
         check();
         Socket s=video;
         if(s==null)throw new IOException("极核视频通道未连接");
-        s.setSoTimeout(12000);
+        s.setSoTimeout(5000);
         if (profile.easyConn()) {
             if (annexB.length < 5 || annexB.length > 8*1024*1024 || Avc.startLength(annexB,0)==0)
                 throw new IOException("EasyConn H.264 帧格式无效");
@@ -689,10 +786,13 @@ final class TailingConnection implements AutoCloseable {
             if (request.command()!=114 || request.payload().length!=0)
                 throw new IOException("EasyConn 拉帧格式无效");
             var out=s.getOutputStream();
+            if (profile.zontes150D() && easyConnFramesSent == 0) out.write(new byte[8]);
             out.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(annexB.length).array());
             out.write(annexB);
             out.flush();
             easyConnFramesSent++;
+            if (profile.vogeSr250Gt() && easyConnFramesSent % 30 == 1)
+                listener.acknowledged(android.os.SystemClock.elapsedRealtime());
             if (easyConnFramesSent == 1) {
                 StringBuilder head = new StringBuilder();
                 int n = Math.min(12, annexB.length);
@@ -736,5 +836,5 @@ final class TailingConnection implements AutoCloseable {
     }
     private void check()throws IOException {if(failure!=null)throw failure;if(closed)throw new IOException("台铃会话已停止");}
     private void fail(Exception e){if(!closed){failure=e instanceof IOException?(IOException)e:new IOException(e);close();}}
-    @Override public void close(){closed=true;for(Closeable c:resources)try{c.close();}catch(IOException ignored){}threads.shutdownNow();}
+    @Override public void close(){closed=true;logSummary();for(Closeable c:resources)try{c.close();}catch(IOException ignored){}threads.shutdownNow();}
 }

@@ -121,7 +121,10 @@ final class BMSDLSession {
                     } catch { self.error = "DL 握手公钥无效，等待有效回复" }
                 } else if let value = Self.decode(content) {
                     readings.append(value); pending = nil; issued = nil; error = nil; nextAt = now + 1
-                } else { error = "DL 实时数据布局或范围不匹配" }
+                } else {
+                    let hex = content.prefix(48).map { String(format: "%02x", $0) }.joined(separator: " ")
+                    error = "DL 实时数据布局或范围不匹配（len=\(content.count)，hex=\(hex)）"
+                }
             }
         }
         return readings
@@ -155,15 +158,18 @@ final class BMSDLSession {
         return frame
     }
     static func decode(_ bytes: [UInt8]) -> ANTBMSReading? {
-        guard (46...240).contains(bytes.count) else { return nil }
+        guard (30...240).contains(bytes.count) else { return nil }
         // The full layout prefixes the same basic block with a fixed 32-byte name.
         let namePrefix = bytes.prefix(32)
         let named = bytes.count >= 78 && (32...126).contains(bytes[0]) && namePrefix.allSatisfy { $0 == 0 || (32...126).contains($0) }
         let full = bytes.count >= 142 || named
         let offset = full ? 32 : 0, base = full ? 78 : 46
-        guard bytes.count >= base else { return nil }
         let d = BMSBytes(bytes), cells = d.u8(offset + 1), sensors = d.u8(offset + 20)
-        guard cells <= 32, sensors <= 9, bytes.count >= base + cells * 2 else { return nil }
+        if full {
+            guard bytes.count >= base, (1...32).contains(cells), sensors <= 9, bytes.count >= base + cells * 2 else { return nil }
+        } else {
+            guard cells <= 32, sensors <= 9, bytes.count >= offset + 21 + sensors else { return nil }
+        }
         let voltage = Double(d.le16(offset + 10)) / 10
         guard voltage <= 650 else { return nil }
         var v = BMSValues()
@@ -174,7 +180,8 @@ final class BMSDLSession {
         v.remaining = remaining != UInt32.max ? Double(remaining) / 10 : nil
         // DL's native convention is discharge-positive; the common state label uses ANT codes.
         v.state = (v.current ?? 0) < -0.05 ? 2 : (v.current ?? 0) > 0.05 ? 4 : 1
-        v.cells = (0..<cells).map { index -> Double? in
+        let cellCount = bytes.count >= base ? min(cells, (bytes.count - base) / 2) : 0
+        v.cells = (0..<cellCount).map { index -> Double? in
             let raw = d.le16(base + index * 2)
             guard raw != 0, raw != 0xffff else { return nil }
             let mv = raw > 10000 ? (Double(raw) / 13.4).rounded() : Double(raw)

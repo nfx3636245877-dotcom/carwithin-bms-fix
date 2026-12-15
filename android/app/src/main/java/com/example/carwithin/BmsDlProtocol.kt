@@ -110,19 +110,24 @@ internal class DlBmsSession : BmsReadSession {
 }
 
 internal fun decodeDl(payload: ByteArray): BmsReading? {
-    if (payload.size !in 46..142) return null
+    if (payload.size !in 30..240) return null
     val d = BmsBytes(payload)
-    val full = payload.size == 142 || (payload.size >= 78 && d.u(0) in 32..126 &&
+    val full = payload.size >= 142 || (payload.size >= 78 && d.u(0) in 32..126 &&
         (0 until 32).all { d.u(it) == 0 || d.u(it) in 32..126 })
     val offset = if (full) 32 else 0
     val base = if (full) 78 else 46
     val cells = d.u(offset + 1)
     val sensors = d.u(offset + 20)
-    if (cells !in 1..32 || sensors > 9 || payload.size < base + cells * 2) return null
+    if (full) {
+        if (cells !in 1..32 || sensors > 9 || payload.size < base + cells * 2) return null
+    } else {
+        if (cells > 32 || sensors > 9 || payload.size < offset + 21 + sensors) return null
+    }
     val volts = d.le(offset + 10) / 10.0
     if (volts > 650) return null
     fun capacity(index: Int) = d.u32(index).takeUnless { it == 0xffffffffL }?.div(10.0)
-    val cellValues = (0 until cells).map {
+    val cellCount = if (payload.size >= base) minOf(cells, (payload.size - base) / 2) else 0
+    val cellValues = (0 until cellCount).map {
         val raw = d.le(base + it * 2)
         if (raw == 65535) null else {
             val millivolts = if (raw > 10000) kotlin.math.round(raw / 13.4) else raw.toDouble()

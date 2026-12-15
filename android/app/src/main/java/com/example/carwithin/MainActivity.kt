@@ -789,7 +789,7 @@ class MainActivity : ComponentActivity() {
                                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Image(painterResource(R.drawable.carwithin_ios_icon), null,
                                                 Modifier.size(76.dp).clip(RoundedCornerShape(16.dp)))
-                                            Text("CarWithin", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+                                            Text("NFX car", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
                                             Text("版本 ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）",
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             Text("在 Android 手机上运行本机 CarLife，并把画面投送到兼容仪表。",
@@ -1405,7 +1405,7 @@ class MainActivity : ComponentActivity() {
             AlertDialog(onDismissRequest = { editingVehicle = false }, title = { Text("车辆名称") },
                 text = {
                     androidx.compose.material3.OutlinedTextField(vehicleName, { vehicleName = it.take(40) },
-                        singleLine = true, label = { Text("CarWithin 内的显示名称") })
+                        singleLine = true, label = { Text("NFX car 内的显示名称") })
                 },
                 confirmButton = {
                     TextButton(onClick = { service.setVehicleLabel(vehicleName); editingVehicle = false }) { Text("保存") }

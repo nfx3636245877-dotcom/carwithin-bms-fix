@@ -469,7 +469,7 @@ final class DeveloperSupportViewController: UITableViewController {
             let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
             guard status == .authorized || status == .limited else {
                 let prompt = UIAlertController(title: CWL("需要保存照片的权限"),
-                    message: CWL("请在系统设置中允许 CarWithin 添加照片，然后重试。"), preferredStyle: .alert)
+                    message: CWL("请在系统设置中允许 NFX car 添加照片，然后重试。"), preferredStyle: .alert)
                 prompt.addAction(UIAlertAction(title: CWL("取消"), style: .cancel))
                 prompt.addAction(UIAlertAction(title: CWL("打开设置"), style: .default) { _ in
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }

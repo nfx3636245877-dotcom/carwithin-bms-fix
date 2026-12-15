@@ -768,7 +768,7 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
         marketStatusLabel.isHidden = !isMarketplaceTab
         if isMarketplaceTab {
             if marketplaceLoading {
-                marketStatusLabel.text = "正在通过国内镜像拉取 NinebotDash-Themes 在线主题市场…"
+                marketStatusLabel.text = "正在拉取 NFX 在线主题市场…"
             } else if let err = marketplaceError {
                 marketStatusLabel.text = "拉取失败：\(err)（点此或切回重刷）"
             } else {

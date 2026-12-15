@@ -349,9 +349,9 @@ private fun supporterTextColor(color: SupportColor, dark: Boolean): Color = when
 @android.annotation.SuppressLint("ResourceType")
 @Suppress("DEPRECATION")
 private fun saveWechatImage(context: Context) {
-    val name = "CarWithin-WeChat-${System.currentTimeMillis()}.png"
+    val name = "NFX-car-WeChat-${System.currentTimeMillis()}.png"
     if (Build.VERSION.SDK_INT < 29) {
-        val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "CarWithin")
+        val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "NFX car")
         check(folder.isDirectory || folder.mkdirs())
         val file = File(folder, name)
         try {
@@ -369,7 +369,7 @@ private fun saveWechatImage(context: Context) {
     val values = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, name)
         put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/CarWithin")
+        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/NFX car")
         put(MediaStore.Images.Media.IS_PENDING, 1)
     }
     val item = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))

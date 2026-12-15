@@ -2,6 +2,7 @@ package com.example.carwithin;
 
 import android.os.Build;
 import android.util.Base64;
+import android.view.MotionEvent;
 import org.json.JSONObject;
 import java.io.*;
 import java.net.*;
@@ -33,6 +34,8 @@ final class TailingConnection implements AutoCloseable {
     private boolean loggedMediaHeartbeat;
     private boolean zeeho(){return profile.isZeeho();}
     private volatile int mediaWidth,mediaHeight;
+    private volatile int reportedWidth,reportedHeight;
+    private int loggedTouchSamples;
     int mediaWidth(){return mediaWidth;}
     int mediaHeight(){return mediaHeight;}
     private String brand(){return profile.easyConn()?"EasyConn":zeeho()?"极核":"台铃";}
@@ -498,6 +501,8 @@ final class TailingConnection implements AutoCloseable {
                         ByteBuffer.wrap(response).order(ByteOrder.LITTLE_ENDIAN).putInt(0,3);
                         if ((!profile.hondaTft() && !profile.easyConnBle()) || response[8]==0) response=Arrays.copyOf(response,8);
                     }
+                    ByteBuffer rawSize=ByteBuffer.wrap(request.payload()).order(ByteOrder.LITTLE_ENDIAN);
+                    int rawWidth=Short.toUnsignedInt(rawSize.getShort(0)), rawHeight=Short.toUnsignedInt(rawSize.getShort(2));
                     ByteBuffer size=ByteBuffer.wrap(response).order(ByteOrder.LITTLE_ENDIAN);
                     int replyEncoder=size.getInt(0);
                     int width=Short.toUnsignedInt(size.getShort(4)), height=Short.toUnsignedInt(size.getShort(6));
@@ -506,8 +511,14 @@ final class TailingConnection implements AutoCloseable {
                             throw new IOException("EasyConn 会话内媒体尺寸改变");
                         mediaWidth=width;
                         mediaHeight=height;
+                        reportedWidth=rawWidth;
+                        reportedHeight=rawHeight;
                     }
                     listener.log("EasyConn 媒体协商："+width+"×"+height+" encoder="+replyEncoder+" (resp="+response.length+"B)");
+                }
+                case 32 -> {
+                    handleTouchPayload(request.payload());
+                    continue;
                 }
                 case 48 -> response=new byte[]{3,0,0,0,1,0,0,0};
                 case 64 -> {
@@ -565,6 +576,7 @@ final class TailingConnection implements AutoCloseable {
                     if(mediaStarted.getCount()==0 && (width!=mediaWidth || height!=mediaHeight))
                         throw new IOException(brand()+"仪表在启动后更改媒体尺寸");
                     mediaWidth=width;mediaHeight=height;
+                    reportedWidth=dimensions&65535;reportedHeight=dimensions>>>16;
                     byte[] response=ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(zeeho()?2:1).putShort((short)width).putShort((short)height).array();
                     out.write(TailingProtocol.auxiliary(17,token,response));out.flush();configured=true;
                     listener.log("台铃媒体配置已回应："+payload.length+"字节，身份回显核对通过");break;
@@ -579,13 +591,83 @@ final class TailingConnection implements AutoCloseable {
                 case 96:
                     // Only the captured single-frame pull mode is implemented; no movie credits.
                     out.write(TailingProtocol.auxiliary(97,token,"{\"supportFunction\":0}".getBytes(StandardCharsets.UTF_8)));out.flush();break;
-                case 32:break; // Do not execute screen touch commands.
+                case 32:
+                    handleTouchPayload(payload);
+                    break;
                 default:
                     out.write(TailingProtocol.auxiliary(32514,token,null));out.flush();
                     listener.log("台铃配套通道暂不支持0x"+Integer.toHexString(command));break;
             }
         }
     }
+    private void handleTouchPayload(byte[] payload) {
+        if (payload == null || payload.length == 0) return;
+        int type = -1, x = -1, y = -1, slot = 0;
+        boolean parsed = false;
+        if (payload[0] == '{') {
+            try {
+                int len = payload.length;
+                while (len > 0 && payload[len - 1] == 0) len--;
+                JSONObject obj = new JSONObject(new String(payload, 0, len, StandardCharsets.UTF_8));
+                if (obj.has("x") && obj.has("y")) {
+                    x = obj.optInt("x", -1);
+                    y = obj.optInt("y", -1);
+                    type = obj.has("type") ? obj.optInt("type", 1) : obj.optInt("action", 1);
+                    slot = obj.has("slot") ? obj.optInt("slot", 0) : obj.optInt("id", 0);
+                    parsed = x >= 0 && x <= 2560 && y >= 0 && y <= 1600;
+                }
+            } catch (Exception ignored) {}
+        }
+        if (!parsed && payload.length >= 16) {
+            ByteBuffer bb = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
+            if ((bb.getShort(2) & 0xffff) == 0 && (bb.getShort(6) & 0xffff) == 0 && (bb.getShort(10) & 0xffff) == 0) {
+                int t = bb.getInt(0), px = bb.getInt(4), py = bb.getInt(8), ps = bb.getInt(12);
+                if (t >= 0 && t <= 4 && px >= 0 && px <= 2560 && py >= 0 && py <= 1600 && ps >= 0 && ps <= 15) {
+                    type = t; x = px; y = py; slot = ps; parsed = true;
+                }
+            }
+        }
+        if (!parsed && payload.length >= 8) {
+            ByteBuffer bb = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
+            int[] bases = new int[]{0, 8};
+            for (int base : bases) {
+                if (payload.length < base + 8) continue;
+                int t = bb.getShort(base) & 0xffff;
+                int px = bb.getShort(base + 2) & 0xffff;
+                int py = bb.getShort(base + 4) & 0xffff;
+                int ps = bb.getShort(base + 6) & 0xffff;
+                if (t <= 4 && px <= 2560 && py <= 1600) {
+                    type = t; x = px; y = py; slot = ps; parsed = true;
+                    break;
+                }
+            }
+        }
+        if (!parsed) {
+            if (loggedTouchSamples < 8) {
+                loggedTouchSamples++;
+                listener.log("反控触摸 0x20（未识别格式，" + payload.length + "B）：" + hex(payload, 24));
+            }
+            return;
+        }
+        int refW = reportedWidth > 0 ? reportedWidth : (mediaWidth > 0 ? mediaWidth : profile.width());
+        int refH = reportedHeight > 0 ? reportedHeight : (mediaHeight > 0 ? mediaHeight : profile.height());
+        float nx = Math.max(0f, Math.min(1f, x / (float) Math.max(refW - 1, 1)));
+        float ny = Math.max(0f, Math.min(1f, y / (float) Math.max(refH - 1, 1)));
+        int action = (type == 1) ? MotionEvent.ACTION_DOWN : (type == 2 ? MotionEvent.ACTION_MOVE : MotionEvent.ACTION_UP);
+        if (loggedTouchSamples < 5) {
+            loggedTouchSamples++;
+            listener.log("反控触摸 0x20（x=" + x + ", y=" + y + ", slot=" + slot + ", type=" + type + ", ref=" + refW + "×" + refH + "）：" + hex(payload, 24));
+        }
+        listener.onTouch(action, nx, ny);
+    }
+
+    private static String hex(byte[] data, int max) {
+        int n = Math.min(data.length, max);
+        StringBuilder sb = new StringBuilder(n * 2);
+        for (int i = 0; i < n; i++) sb.append(String.format(Locale.US, "%02x", data[i] & 0xff));
+        return sb.toString();
+    }
+
     void send(byte[] jpeg)throws IOException {
         check();Socket s=video;if(s==null)throw new IOException("台铃视频通道未连接");
         s.setSoTimeout(12000);

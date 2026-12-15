@@ -212,6 +212,7 @@ internal class InstrumentOutput(
     thinkerRideBle: ThinkerRideBle? = null,
     onStatus: (String) -> Unit,
     onLog: (String) -> Unit,
+    onTouch: (Int, Float, Float) -> Unit = { _, _, _ -> },
     onFinished: (String?) -> Unit,
 ) {
     private val session = MirrorSession(context, route, null, false, profile, preview?.source(profile, displayArea), object : MirrorSession.Listener {
@@ -224,6 +225,7 @@ internal class InstrumentOutput(
         override fun stats(message: String) = onStatus(message)
         override fun finished() = onFinished(null)
         override fun finished(reason: String?) = onFinished(reason)
+        override fun onTouch(action: Int, x: Float, y: Float) = onTouch(action, x, y)
     }, thinkerRideBle)
 
     fun run() = session.run()

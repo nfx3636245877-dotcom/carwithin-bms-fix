@@ -52,6 +52,8 @@ final class TailingConnection: @unchecked Sendable {
     private var isCfmotoDashboard = false
     private var mediaStarted = false
     private var mediaSize: InstrumentFrameSize?
+    private var reportedMediaSize: InstrumentFrameSize?
+    private var loggedTouchSamples = 0
     private var isZeeho: Bool { profile.isZeeho }
     private var dashboard: String { profile.isZeeho ? CWL("极核") : CWL("台铃") }
 
@@ -477,6 +479,7 @@ final class TailingConnection: @unchecked Sendable {
                     throw TailingError.protocolFailure("仪表已改为 \(size)，请重新连接以切换编码尺寸")
                 }
                 mediaSize = size
+                reportedMediaSize = reported
                 let cfmotoDash = isCfmotoDashboard
                 condition.unlock()
                 if cfmotoDash {
@@ -510,7 +513,19 @@ final class TailingConnection: @unchecked Sendable {
                 condition.lock(); let cfmotoDash = isCfmotoDashboard; condition.unlock()
                 response = 0x61; payload = try TailingProtocol.json(cfmotoDash ? ["state": 0] : ["supportFunction": 0])
             case 0x20:
-                logInput("反控触摸 0x20", request.payload)
+                if isZeeho, let onInput, let touch = ZeehoInputParsing.parseTouch(request.payload) {
+                    condition.lock()
+                    let ref = reportedMediaSize ?? mediaSize ?? profile.preferredSize
+                    let shouldLog = loggedTouchSamples < 5
+                    if shouldLog { loggedTouchSamples += 1 }
+                    condition.unlock()
+                    if shouldLog {
+                        logInput("反控触摸 0x20（x=\(touch.x), y=\(touch.y), slot=\(touch.slot), down=\(touch.down), ref=\(ref)）", request.payload)
+                    }
+                    onInput(.touch(x: touch.x, y: touch.y, width: ref.width, height: ref.height, slot: touch.slot, down: touch.down))
+                } else {
+                    logInput("反控触摸 0x20", request.payload)
+                }
                 continue
             default:
                 response = 0x7f02

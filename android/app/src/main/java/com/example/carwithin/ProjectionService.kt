@@ -865,6 +865,7 @@ class ProjectionService : Service() {
         session = InstrumentOutput(
             this, target, profile, if (testPattern) null else preview, displayArea(model),
             thinkerRideBle = thinkerRideBle,
+            onTouch = { action, x, y -> touch(action, x, y) },
             onStatus = { status ->
                 main.post {
                     if (output === session) mutableState.update { it.copy(output = status) }

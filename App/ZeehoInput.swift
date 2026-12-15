@@ -12,7 +12,7 @@ import Foundation
 /// 感谢原作者分享，否则没有这份码表就只能靠逐个试码。
 enum ZeehoInputEvent {
     case button(code: Int, type: Int)
-    case touch(x: Int, y: Int, slot: Int, down: Bool)
+    case touch(x: Int, y: Int, width: Int, height: Int, slot: Int, down: Bool)
 }
 
 /// `ECBtnCode`：极核/易联（EasyConnect）的按键码。
@@ -116,15 +116,38 @@ enum ZeehoInputParsing {
         }
     }
 
-    /// 触摸载荷：`type(u16) x(u16) y(u16) slot(u16)`，从偏移 0 或 8 开始（部分固件带 8 字节头）。
+    /// 触摸载荷：支持标准 `type(u16) x(u16) y(u16) slot(u16)`（偏移 0 或 8）、
+    /// 32 位小端 `type(u32) x(u32) y(u32) slot(u32)` 及 JSON 回退格式。
     static func parseTouch(_ payload: Data) -> (x: Int, y: Int, slot: Int, down: Bool)? {
+        guard !payload.isEmpty else { return nil }
+        if payload.first == UInt8(ascii: "{") {
+            var body = payload
+            while body.last == 0 { body.removeLast() }
+            if let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+               let x = intValue(object["x"]), let y = intValue(object["y"]),
+               (0...2560).contains(x), (0...1600).contains(y) {
+                let type = intValue(object["type"] ?? object["action"]) ?? 1
+                let slot = intValue(object["slot"] ?? object["id"] ?? object["pointerId"]) ?? 0
+                return (x, y, max(0, slot), type == 1 || type == 2)
+            }
+        }
         guard payload.count >= 8 else { return nil }
+        if payload.count >= 16,
+           payload.uint16LE(2) == 0, payload.uint16LE(6) == 0, payload.uint16LE(10) == 0 {
+            let type = Int(payload.uint32LE(0))
+            let x = Int(payload.uint32LE(4))
+            let y = Int(payload.uint32LE(8))
+            let slot = Int(payload.uint32LE(12))
+            if (0...4).contains(type), (0...2560).contains(x), (0...1600).contains(y), (0...15).contains(slot) {
+                return (x, y, slot, type == 1 || type == 2)
+            }
+        }
         for base in [0, 8] where payload.count >= base + 8 {
             let type = Int(payload.uint16LE(base))
             let x = Int(payload.uint16LE(base + 2))
             let y = Int(payload.uint16LE(base + 4))
             let slot = Int(payload.uint16LE(base + 6))
-            guard (0...4).contains(type), x <= 2048, y <= 1024 else { continue }
+            guard (0...4).contains(type), x <= 2560, y <= 1600 else { continue }
             return (x, y, slot, type == 1 || type == 2)
         }
         return nil

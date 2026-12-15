@@ -160,6 +160,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let zeehoSEPlusAutomaticSwitch = UISwitch()
     private let zeeho62AutomaticSwitch = UISwitch()
     private let zeehoHandlebarInputSwitch = UISwitch()
+    private let zeehoTouchInputSwitch = UISwitch()
     private let zeehoSEPlusFrameRateControl = ChoiceMenu(items: ZeehoFrameRate.allCases.map(\.title))
     private let zeehoSEPlusCanvasControl = ChoiceMenu(items: ZeehoCanvas.allCases.map(\.title))
     private let zeehoSEPlusVideoModeControl = ChoiceMenu(items: ZeehoVideoMode.allCases.map(\.title))
@@ -1678,6 +1679,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     @objc private func zeehoHandlebarInputChanged() {
         UserDefaults.standard.set(zeehoHandlebarInputSwitch.isOn, forKey: "zeehoHandlebarInput")
     }
+    @objc private func zeehoTouchInputChanged() {
+        UserDefaults.standard.set(zeehoTouchInputSwitch.isOn, forKey: "zeehoTouchInput")
+    }
     @objc private func appearanceChanged() {
         UserDefaults.standard.set(appearanceControl.selectedSegmentIndex, forKey: "carPlayAppearance")
         applyAppearance()
@@ -1946,6 +1950,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         if outputMode == .airPlay, config.videoOutputPort != nil { config.airPlayStreamID = UUID() }
         if let profile = outputMode.zeehoProfile {
             config.zeehoHandlebarInput = zeehoHandlebarInputSwitch.isOn
+            config.zeehoTouchInput = zeehoTouchInputSwitch.isOn
             config.zeehoProfile = profile
             config.zeehoQianjiang = outputMode == .qjSaisai450
             config.zeehoFrameRate = selectedZeehoFrameRate
@@ -3425,6 +3430,8 @@ extension ReceiverViewController {
         keepAliveSwitch.addTarget(self, action: #selector(keepAliveChanged), for: .valueChanged)
         zeehoHandlebarInputSwitch.isOn = defaults.object(forKey: "zeehoHandlebarInput") as? Bool ?? true
         zeehoHandlebarInputSwitch.addTarget(self, action: #selector(zeehoHandlebarInputChanged), for: .valueChanged)
+        zeehoTouchInputSwitch.isOn = defaults.object(forKey: "zeehoTouchInput") as? Bool ?? true
+        zeehoTouchInputSwitch.addTarget(self, action: #selector(zeehoTouchInputChanged), for: .valueChanged)
         let savedOutput = defaults.object(forKey: "headUnitOutputV2") as? Int
         let previousOutput = defaults.object(forKey: "headUnitOutput") as? Int
         let legacyOutput: HeadUnitOutput = defaults.bool(forKey: "carLifeEnabled") ? .carLife : .browser
@@ -4688,6 +4695,7 @@ extension ReceiverViewController {
                 rows.append(.control("自动查找仪表 IP", icon: ("network", .systemBlue), outputMode == .zeehoSEPlus ? zeehoSEPlusAutomaticSwitch : zeeho62AutomaticSwitch))
             }
             if outputMode != .qjSaisai450 {
+                rows.append(.control("仪表触屏反控 CarPlay", icon: ("hand.tap.fill", .systemBlue), zeehoTouchInputSwitch))
                 rows.append(.control("车把按键联动 CarPlay", icon: ("gamecontroller.fill", .systemTeal), zeehoHandlebarInputSwitch))
                 rows.append(.control(CWL("分辨率"), icon: ("arrow.up.left.and.arrow.down.right", .systemGreen), zeehoResolutionControl))
                 if outputMode == .zeeho || outputMode == .zeehoAE5i || outputMode == .zeehoAE2 {

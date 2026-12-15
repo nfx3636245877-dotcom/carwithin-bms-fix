@@ -328,7 +328,7 @@ final class NativeReceiver {
                         sourceSize: InstrumentFrameSize(width: configuration.width, height: configuration.height), phone: phone,
                         onState: { [weak self] in self?.onZeehoState?($0) },
                         onLog: { [weak self] in self?.log($0) },
-                        onInput: configuration.zeehoHandlebarInput ? { [weak self, token = self.generation] event in
+                        onInput: (configuration.zeehoHandlebarInput || configuration.zeehoTouchInput) ? { [weak self, token = self.generation] event in
                             self?.handleZeehoInput(event, generation: token)
                         } : nil,
                         requestKeyframe: { [weak self] in self?.requestKeyFrame(reason: CWL("极核解码恢复")) })
@@ -573,63 +573,83 @@ final class NativeReceiver {
     /// All fingers currently held by `source` (normalized 0…1); an empty list releases them.
     func touches(source: String, _ points: [TouchPoint]) {
         queue.async { [weak self] in
-            guard let self, let size = self.displaySize else { return }
-            let report = self.touchSlots.update(source: source, points: points)
-            guard !report.isEmpty else { return }
-            let contacts = report.map { entry in
-                CarPlayInfo.TouchContact(slot: entry.slot,
-                    x: UInt16(clamping: Int((min(max(entry.x, 0), 1) * Double(max(size.width - 1, 0))).rounded())),
-                    y: UInt16(clamping: Int((min(max(entry.y, 0), 1) * Double(max(size.height - 1, 0))).rounded())),
-                    down: entry.down)
-            }
-            self.activeMedia?.touch(contacts)
+            self?.applyTouchesOnQueue(source: source, points: points)
         }
     }
+    private func applyTouchesOnQueue(source: String, points: [TouchPoint]) {
+        guard let size = displaySize else { return }
+        let report = touchSlots.update(source: source, points: points)
+        guard !report.isEmpty else { return }
+        let contacts = report.map { entry in
+            CarPlayInfo.TouchContact(slot: entry.slot,
+                x: UInt16(clamping: Int((min(max(entry.x, 0), 1) * Double(max(size.width - 1, 0))).rounded())),
+                y: UInt16(clamping: Int((min(max(entry.y, 0), 1) * Double(max(size.height - 1, 0))).rounded())),
+                down: entry.down)
+        }
+        activeMedia?.touch(contacts)
+    }
     private var zeehoConfirmHeld = false
+    private var zeehoTouchPoints: [Int: TouchPoint] = [:]
 
     private func handleZeehoInput(_ event: ZeehoInputEvent, generation: UUID) {
         queue.async { [weak self] in
-            guard let self, self.generation == generation, self.activeMedia != nil,
-                  case let .button(code, type) = event else { return }
-            let confirm = code == ZeehoButtonCode.dpadCenter
-            if confirm, type == ZeehoKeyEventType.down {
-                self.zeehoConfirmHeld = false
+            guard let self, self.generation == generation, self.activeMedia != nil else { return }
+            switch event {
+            case let .touch(x, y, width, height, slot, down):
+                guard self.activeConfiguration?.zeehoTouchInput == true else { return }
+                let refW = Double(max(width > 0 ? width : (self.displaySize?.width ?? 1), 1))
+                let refH = Double(max(height > 0 ? height : (self.displaySize?.height ?? 1), 1))
+                let nx = min(max(Double(x) / max(refW - 1, 1), 0), 1)
+                let ny = min(max(Double(y) / max(refH - 1, 1), 0), 1)
+                if down {
+                    self.zeehoTouchPoints[slot] = TouchPoint(id: slot, x: nx, y: ny)
+                } else {
+                    self.zeehoTouchPoints.removeValue(forKey: slot)
+                }
+                self.applyTouchesOnQueue(source: "zeeho-touch", points: Array(self.zeehoTouchPoints.values))
+                return
+            case let .button(code, type):
+                guard self.activeConfiguration?.zeehoHandlebarInput == true else { return }
+                let confirm = code == ZeehoButtonCode.dpadCenter
+                if confirm, type == ZeehoKeyEventType.down {
+                    self.zeehoConfirmHeld = false
+                }
+                let control: CarPlayControl
+                switch (code, type) {
+                case (ZeehoButtonCode.dpadUp, ZeehoKeyEventType.click),
+                     (ZeehoButtonCode.dpadLeft, ZeehoKeyEventType.click):
+                    control = .knobPrevious
+                case (ZeehoButtonCode.dpadDown, ZeehoKeyEventType.click),
+                     (ZeehoButtonCode.dpadRight, ZeehoKeyEventType.click):
+                    control = .knobNext
+                case (ZeehoButtonCode.dpadCenter, ZeehoKeyEventType.click) where !self.zeehoConfirmHeld:
+                    control = .select
+                case (ZeehoButtonCode.dpadCenter, ZeehoKeyEventType.doubleClick):
+                    control = .home
+                case (ZeehoButtonCode.dpadCenter, ZeehoKeyEventType.longPress) where !self.zeehoConfirmHeld:
+                    self.zeehoConfirmHeld = true
+                    control = .siri
+                case (ZeehoButtonCode.back, ZeehoKeyEventType.click):
+                    control = .back
+                case (ZeehoButtonCode.back, ZeehoKeyEventType.longPress),
+                     (ZeehoButtonCode.home, ZeehoKeyEventType.click):
+                    control = .home
+                case (ZeehoButtonCode.voiceAssistant, ZeehoKeyEventType.click),
+                     (ZeehoButtonCode.talkie, ZeehoKeyEventType.click):
+                    control = .siri
+                case (ZeehoButtonCode.mediaPlayPause, ZeehoKeyEventType.click):
+                    control = .playPause
+                case (ZeehoButtonCode.mediaNext, ZeehoKeyEventType.click):
+                    control = .next
+                case (ZeehoButtonCode.mediaPrevious, ZeehoKeyEventType.click):
+                    control = .previous
+                case (ZeehoButtonCode.hookSwitch, ZeehoKeyEventType.click):
+                    control = .hookSwitch
+                default: return
+                }
+                self.log("极核仪表按键 → " + control.title)
+                self.pressOnQueue(control)
             }
-            let control: CarPlayControl
-            switch (code, type) {
-            case (ZeehoButtonCode.dpadUp, ZeehoKeyEventType.click),
-                 (ZeehoButtonCode.dpadLeft, ZeehoKeyEventType.click):
-                control = .knobPrevious
-            case (ZeehoButtonCode.dpadDown, ZeehoKeyEventType.click),
-                 (ZeehoButtonCode.dpadRight, ZeehoKeyEventType.click):
-                control = .knobNext
-            case (ZeehoButtonCode.dpadCenter, ZeehoKeyEventType.click) where !self.zeehoConfirmHeld:
-                control = .select
-            case (ZeehoButtonCode.dpadCenter, ZeehoKeyEventType.doubleClick):
-                control = .home
-            case (ZeehoButtonCode.dpadCenter, ZeehoKeyEventType.longPress) where !self.zeehoConfirmHeld:
-                self.zeehoConfirmHeld = true
-                control = .siri
-            case (ZeehoButtonCode.back, ZeehoKeyEventType.click):
-                control = .back
-            case (ZeehoButtonCode.back, ZeehoKeyEventType.longPress),
-                 (ZeehoButtonCode.home, ZeehoKeyEventType.click):
-                control = .home
-            case (ZeehoButtonCode.voiceAssistant, ZeehoKeyEventType.click),
-                 (ZeehoButtonCode.talkie, ZeehoKeyEventType.click):
-                control = .siri
-            case (ZeehoButtonCode.mediaPlayPause, ZeehoKeyEventType.click):
-                control = .playPause
-            case (ZeehoButtonCode.mediaNext, ZeehoKeyEventType.click):
-                control = .next
-            case (ZeehoButtonCode.mediaPrevious, ZeehoKeyEventType.click):
-                control = .previous
-            case (ZeehoButtonCode.hookSwitch, ZeehoKeyEventType.click):
-                control = .hookSwitch
-            default: return
-            }
-            self.log("极核仪表按键 → " + control.title)
-            self.pressOnQueue(control)
         }
     }
 
@@ -730,6 +750,7 @@ final class NativeReceiver {
     }
     private func stopOnQueue() {
         zeehoConfirmHeld = false
+        zeehoTouchPoints.removeAll()
         DispatchQueue.main.async { [weak self] in self?.discoveryService?.stop(); self?.discoveryService = nil }
         generation = UUID(); listener?.cancel(); listener = nil
         receivedBrowserVideo = false

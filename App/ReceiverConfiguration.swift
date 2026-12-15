@@ -32,6 +32,7 @@ struct ReceiverConfiguration {
     var zeehoAutomaticAddress = false
     var zeehoQianjiang = false
     var zeehoHandlebarInput = false
+    var zeehoTouchInput = true
     var zeehoProfile: TailingDisplayProfile = .zeeho62
     var zeehoFrameRate: ZeehoFrameRate = .fps25
     var zeehoVideoMode: ZeehoVideoMode = .transcode

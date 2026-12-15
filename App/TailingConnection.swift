@@ -10,11 +10,11 @@ struct TailingPhoneInfo {
     let height: Int
     let rotation: Int
 
-    func display(mode: Int) -> [String: Any] {
+    func display(mode: Int, enableAccessibility: Bool = false) -> [String: Any] {
         ["displayRotation": mode == 2 ? 0 : rotation,
          "width": mode == 2 ? min(width, height) : width,
          "height": mode == 2 ? max(width, height) : height,
-         "enableAccessibility": false, "enableAOAHid": false, "mode": mode]
+         "enableAccessibility": enableAccessibility, "enableAOAHid": false, "mode": mode]
     }
 }
 
@@ -385,8 +385,12 @@ final class TailingConnection: @unchecked Sendable {
             if request.command == 0x20000 && !reverseStarted {
                 reverseStarted = true
                 try sendControl(socket, command: 0x204c0, identifier: 1, object: ["state": 0, "msg": ""])
-                try sendControl(socket, command: 0x20020, identifier: 2, object: phone.display(mode: 2))
-                try sendControl(socket, command: 0x20030, identifier: 3, object: phone.display(mode: 1))
+                let requestTouch = profile == .zeehoAE8 && onInput != nil
+                try sendControl(socket, command: 0x20020, identifier: 2, object: phone.display(mode: 2, enableAccessibility: requestTouch))
+                try sendControl(socket, command: 0x20030, identifier: 3, object: phone.display(mode: 1, enableAccessibility: requestTouch))
+                if requestTouch {
+                    log("AE8 触屏实验：已向仪表声明 enableAccessibility=true")
+                }
                 try socket.write(TailingProtocol.control(0x20050, identifier: 4))
                 try sendControl(socket, command: 0x205a0, identifier: 5, object: ["isMaskVisible": false])
                 if isZeeho { try startZeehoMirror(socket) }

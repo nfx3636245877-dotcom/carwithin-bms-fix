@@ -252,8 +252,9 @@ final class TailingConnection implements AutoCloseable {
         display.getRealSize(size);
         int[] phone = {size.x, size.y, display.getRotation()};
         int width=mode==2?Math.min(phone[0],phone[1]):phone[0],height=mode==2?Math.max(phone[0],phone[1]):phone[1];
+        boolean requestTouch = zeeho() && profile.width() == 1280 && profile.height() == 672;
         return new JSONObject().put("displayRotation",mode==2?0:phone[2]).put("width",width).put("height",height)
-                .put("enableAccessibility",false).put("enableAOAHid",false).put("mode",mode).toString();
+                .put("enableAccessibility",requestTouch).put("enableAOAHid",false).put("mode",mode).toString();
     }
     private static JSONObject json(TailingProtocol.Message m)throws Exception{return new JSONObject(new String(m.payload(),StandardCharsets.UTF_8));}
     private String phoneInfo(String huid)throws Exception {

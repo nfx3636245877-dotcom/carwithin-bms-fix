@@ -120,13 +120,15 @@ internal fun decodeDl(payload: ByteArray): BmsReading? {
     val sensors = d.u(offset + 20)
     if (full) {
         if (cells !in 1..32 || sensors > 9 || payload.size < base + cells * 2) return null
-    } else {
+    } else if (payload.size <= 49) {
         if (cells > 32 || sensors > 9 || payload.size < offset + 21 + sensors) return null
+    } else {
+        if (cells !in 1..32 || sensors > 9 || payload.size < base + cells * 2) return null
     }
     val volts = d.le(offset + 10) / 10.0
     if (volts > 650) return null
     fun capacity(index: Int) = d.u32(index).takeUnless { it == 0xffffffffL }?.div(10.0)
-    val cellCount = if (payload.size >= base) minOf(cells, (payload.size - base) / 2) else 0
+    val cellCount = if (payload.size >= base + cells * 2) cells else 0
     val cellValues = (0 until cellCount).map {
         val raw = d.le(base + it * 2)
         if (raw == 65535) null else {

@@ -11,6 +11,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.graphics.Bitmap
@@ -39,9 +40,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
@@ -101,11 +104,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.heightIn
@@ -135,7 +136,7 @@ import kotlinx.coroutines.launch
 private val instrumentBrands = listOf(
     "九号" to listOf(InstrumentModel.NINEBOT_JPEG, InstrumentModel.NINEBOT_FIVE, InstrumentModel.NINEBOT_SEVEN),
     "台铃" to listOf(InstrumentModel.TAILING),
-    "极核" to listOf(InstrumentModel.ZEEHO, InstrumentModel.ZEEHO_AE5I, InstrumentModel.ZEEHO_SEPLUS, InstrumentModel.ZEEHO_AE2, InstrumentModel.ZEEHO_AE4I, InstrumentModel.ZEEHO_AE3, InstrumentModel.ZEEHO_AE8),
+    "极核" to listOf(InstrumentModel.ZEEHO, InstrumentModel.ZEEHO_AE5I, InstrumentModel.ZEEHO_SEPLUS, InstrumentModel.ZEEHO_AE2, InstrumentModel.ZEEHO_AE4I, InstrumentModel.ZEEHO_AE6, InstrumentModel.ZEEHO_AE3),
     "春风" to listOf(InstrumentModel.CFMOTO_5, InstrumentModel.CFMOTO_62, InstrumentModel.CFMOTO_700MT,
         InstrumentModel.CFMOTO_800MT, InstrumentModel.CFMOTO_800MTX, InstrumentModel.CFMOTO_675SRR, InstrumentModel.CFMOTO_500SR),
     "本田" to listOf(InstrumentModel.HONDA_NS150LA, InstrumentModel.HONDA_NS125LA, InstrumentModel.HONDA_NS150GX, InstrumentModel.HONDA_NWG150, InstrumentModel.HONDA_NWF150, InstrumentModel.WUYANG_NWT150_PRO_2025),
@@ -166,46 +167,16 @@ class MainActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         floatingPreview = isInPictureInPictureMode
     }
-    private var pendingDeepLink: String? = null
-    private var didAutoStartOnLaunch = false
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            val service = (binder as ProjectionService.LocalBinder).service
-            projection = service
-            val action = pendingDeepLink
-            pendingDeepLink = null
-            if (action != null) {
-                handleDeepLinkAction(service, action)
-            } else if (!didAutoStartOnLaunch && service.state.value.autoStart && !service.state.value.carLifeRunning) {
-                didAutoStartOnLaunch = true
-                service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission(), host = selectedHost)
-            }
+            projection = (binder as ProjectionService.LocalBinder).service
+            if (resumed) projection?.resumeAntBattery()
+            runCarLifeShortcut()
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
             projection = null
         }
-    }
-
-    private fun handleDeepLinkAction(service: ProjectionService, action: String) {
-        when (action) {
-            "start" -> {
-                if (!service.state.value.carLifeRunning) {
-                    service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission(), host = selectedHost)
-                }
-            }
-            "stop" -> {
-                service.pauseOutput()
-                service.stopCarLife()
-            }
-        }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        val host = intent.data?.takeIf { it.scheme == "carwithin" }?.host ?: return
-        projection?.let { handleDeepLinkAction(it, host) } ?: run { pendingDeepLink = host }
     }
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (hasWifiPermission()) {
@@ -315,23 +286,51 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        pendingDeepLink = intent?.data?.takeIf { it.scheme == "carwithin" }?.host
         fullAmapEnabled = Build.VERSION.SDK_INT >= 29 && navigationPreferences.getBoolean("full_amap", false)
         enableEdgeToEdge()
         val savedHost = hostPreferences.getString("carlife_host", null)
         preferredHost = LocalCarLifeHost.entries.firstOrNull { it.name == savedHost }
         bound = bindService(Intent(this, ProjectionService::class.java), connection, Context.BIND_AUTO_CREATE)
         setContent { CarWithinTheme { Interface() } }
+        CarLifeShortcut.publish(this)
     }
 
     override fun onResume() {
         super.onResume()
         resumed = true
+        projection?.resumeAntBattery()
         unrestricted = isUnrestricted()
         installedHosts = LocalCarLifeHost.installed(this)
         honorAdapterNeedsHost = LocalCarLifeHost.honorAdapterNeedsSeparateHost { name ->
             runCatching { packageManager.getPackageInfo(name, 0) }.isSuccess
         }
+        runCarLifeShortcut()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        runCarLifeShortcut()
+    }
+
+    private fun runCarLifeShortcut() {
+        val service = projection ?: return
+        if (!resumed) return
+        when (CarLifeShortcut.consume(intent)) {
+            CarLifeShortcut.START -> startLocalCarLife(service)
+            CarLifeShortcut.STOP -> service.stopCarLife()
+            null -> Unit
+        }
+    }
+
+    private fun startLocalCarLife(service: ProjectionService) {
+        val host = selectedHost
+        if (!service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission(), host = host)) return
+        service.setFullAmapPending(fullAmapEnabled)
+        if (fullAmapEnabled && !unrestricted) service.record("省电策略未设为无限制，锁屏后 CarLife 会断流")
+        if (host == LocalCarLifeHost.XIAOMI && fullAmapEnabled) warmUpAmapForXiaomi()
+        if (host == null) service.record("请手动打开系统车联组件或独立百度 CarLife+")
+        else host.launch(this, service::record)
     }
 
     override fun onPause() {
@@ -406,7 +405,7 @@ class MainActivity : ComponentActivity() {
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    AndroidUpdates.markChecked(this@MainActivity)
+                    AndroidUpdates.markChecked(this@MainActivity, failed = true)
                     if (manual) result = UpdateResult("检查更新失败", failure.message ?: "请稍后重试")
                 } finally {
                     checking = false
@@ -461,66 +460,49 @@ class MainActivity : ComponentActivity() {
                 if (preserveVirtualIme) window.clearFlags(previewFocusFlag)
             }
         }
+        val fullscreenLandscape = page == Page.FULLSCREEN && !floatingPreview && service != null && state.width >= state.height
+        DisposableEffect(fullscreenLandscape) {
+            requestedOrientation = if (fullscreenLandscape) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+            onDispose {
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
         if (inFullscreen) {
-            Box(Modifier.fillMaxSize().background(UiColor(0xFF030819))) {
-                Box(Modifier.align(Alignment.Center).fillMaxWidth().aspectRatio(state.width.toFloat() / state.height)) {
+            BoxWithConstraints(Modifier.fillMaxSize().background(UiColor(0xFF030819))) {
+                val videoRatio = state.width.toFloat() / state.height.coerceAtLeast(1)
+                val containerRatio = if (maxHeight > 0.dp) maxWidth / maxHeight else videoRatio
+                val fit = if (containerRatio > videoRatio) {
+                    Modifier.fillMaxHeight().aspectRatio(videoRatio, matchHeightConstraintsFirst = true)
+                } else {
+                    Modifier.fillMaxWidth().aspectRatio(videoRatio)
+                }
+                Box(fit.align(Alignment.Center)) {
                     AndroidView(modifier = Modifier.fillMaxSize(), factory = { previewView(it, service) })
                     val card by service.batteryCard.frame.collectAsState()
                     BatteryOverlay(card, Modifier.fillMaxSize())
                 }
                 if (!floatingPreview) {
-                    TextButton(onClick = { back() }, modifier = Modifier.align(Alignment.TopStart).statusBarsPadding()) {
+                    TextButton(onClick = { back() }, modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding()) {
                         Text("‹ 完成", color = UiColor.White)
                     }
                     if (state.carLifeRunning && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
                         TextButton(onClick = {
                             openFloatingWindow(state)
-                        }, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding()) {
+                        }, modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding()) {
                             Text("悬浮窗", color = UiColor.White)
                         }
                     }
                 }
             }
         } else {
-            val isDark = isSystemInDarkTheme()
-            val ambientBg = if (isDark) {
-                Brush.linearGradient(
-                    colors = listOf(UiColor(0xFF070B18), UiColor(0xFF0F172A), UiColor(0xFF151026))
-                )
-            } else {
-                Brush.linearGradient(
-                    colors = listOf(UiColor(0xFFEAF2FF), UiColor(0xFFF3EEFF), UiColor(0xFFEBF6F8))
-                )
-            }
-            Box(Modifier.fillMaxSize().background(ambientBg)) {
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                UiColor(0xFF38BDF8).copy(alpha = if (isDark) 0.24f else 0.26f),
-                                UiColor.Transparent
-                            ),
-                            center = Offset(180f, 180f),
-                            radius = 700f,
-                        )
-                    )
-                )
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                UiColor(0xFFA855F7).copy(alpha = if (isDark) 0.22f else 0.20f),
-                                UiColor.Transparent
-                            ),
-                            center = Offset(920f, 820f),
-                            radius = 780f,
-                        )
-                    )
-                )
             Scaffold(
-                containerColor = UiColor.Transparent,
+                containerColor = MaterialTheme.colorScheme.background,
                 topBar = {
-                    Box(Modifier.fillMaxWidth().background(UiColor.Transparent)
+                    Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
                         .statusBarsPadding().heightIn(min = 58.dp).padding(horizontal = 16.dp)) {
                         val title = when (page) {
                             Page.HOME -> "NFX car"
@@ -704,7 +686,8 @@ class MainActivity : ComponentActivity() {
                                                     navigationPreferences.edit().putBoolean("full_amap", enabled).apply()
                                                 })
                                             })
-                                            if (fullAmapEnabled && state.model != InstrumentModel.BROWSER) {
+                                            if ((fullAmapEnabled || state.model == InstrumentModel.CFMOTO_800MTX) &&
+                                                state.model != InstrumentModel.BROWSER) {
                                                 Rule()
                                                 var resolutionExpanded by remember { mutableStateOf(false) }
                                                 Box {
@@ -712,6 +695,7 @@ class MainActivity : ComponentActivity() {
                                                         ?: (state.resolvedCanvasWidth to state.resolvedCanvasHeight)
                                                     val resValue = when (state.resolutionMode) {
                                                         CarLifeResolutionMode.PHONE_PROPORTIONAL,
+                                                        CarLifeResolutionMode.INSTRUMENT_SMOOTH,
                                                         CarLifeResolutionMode.INSTRUMENT_PROPORTIONAL ->
                                                             "${state.resolutionMode.title}（${currentCanvas.first}×${currentCanvas.second}）"
                                                         else -> state.resolutionMode.title
@@ -723,6 +707,7 @@ class MainActivity : ComponentActivity() {
                                                             val size = service?.resolvedCanvasFor(mode, state.model)
                                                             val label = when (mode) {
                                                                 CarLifeResolutionMode.PHONE_PROPORTIONAL,
+                                                                CarLifeResolutionMode.INSTRUMENT_SMOOTH,
                                                                 CarLifeResolutionMode.INSTRUMENT_PROPORTIONAL ->
                                                                     if (size != null) "${mode.title} · ${size.first}×${size.second}（${mode.note}）"
                                                                     else "${mode.title}（${mode.note}）"
@@ -784,11 +769,15 @@ class MainActivity : ComponentActivity() {
                                         Rule()
                                         Setting(ImageVector.vectorResource(R.drawable.ic_support_coffee), Orange, "请我喝杯咖啡", "微信赞赏") {
                                             supportRoot = Page.COFFEE
-                                            coffeeFromSettings = false
+                                            coffeeFromSettings = true
                                             page = Page.COFFEE
                                         }
                                         Rule()
                                         Setting(Icons.Outlined.Build, Indigo, "诊断与实验") { page = Page.DIAGNOSTICS }
+                                        Rule()
+                                        Setting(Icons.Outlined.Share, Indigo, "反馈与建议", "车型实测问卷", external = true) {
+                                            open("https://v.wjx.cn/vm/e5IX6eZ.aspx")
+                                        }
                                         Rule()
                                         Setting(Icons.Outlined.Info, Blue, "关于", BuildConfig.VERSION_NAME) { page = Page.ABOUT }
                                     }
@@ -800,7 +789,7 @@ class MainActivity : ComponentActivity() {
                                             verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Image(painterResource(R.drawable.carwithin_ios_icon), null,
                                                 Modifier.size(76.dp).clip(RoundedCornerShape(16.dp)))
-                                            Text("NFX car", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+                                            Text("CarWithin", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
                                             Text("版本 ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）",
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                                             Text("在 Android 手机上运行本机 CarLife，并把画面投送到兼容仪表。",
@@ -857,7 +846,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-            }
             }
         }
         result?.let { detail ->
@@ -1000,20 +988,18 @@ class MainActivity : ComponentActivity() {
         Group {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Image(
-                        painterResource(R.drawable.carwithin_ios_icon), null,
-                        modifier = Modifier.size(42.dp).clip(RoundedCornerShape(11.dp)),
-                    )
+                    Icon(ImageVector.vectorResource(R.drawable.ic_output_screen), null, tint = colors.primary,
+                        modifier = Modifier.size(32.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("本机 CarLife", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text("NFX car · v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall,
+                        Text("本机 CarLife", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text("版本 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant)
                     }
                 }
-                Surface(color = if (isSystemInDarkTheme()) UiColor.White.copy(alpha = 0.10f) else UiColor.White.copy(alpha = 0.65f),
-                    contentColor = colors.onSurface,
-                    border = BorderStroke(0.6.dp, if (isSystemInDarkTheme()) UiColor.White.copy(alpha = 0.14f) else UiColor.White.copy(alpha = 0.85f)),
-                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Text("使用兼容的车联组件运行 CarLife，并在本机查看画面。",
+                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                Surface(color = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
+                    shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(8.dp).background(colors.primary, CircleShape))
@@ -1040,15 +1026,7 @@ class MainActivity : ComponentActivity() {
                 Button(
                     onClick = {
                         if (state.carLifeRunning) service.stopCarLife()
-                        else {
-                            val host = selectedHost
-                            if (service.startCarLife(withInstrument = true, canReconnect = hasWifiPermission(), host = host)) {
-                                service.setFullAmapPending(fullAmapEnabled)
-                                if (fullAmapEnabled && !unrestricted) service.record("省电策略未设为无限制，锁屏后 CarLife 会断流")
-                                if (host == null) service.record("请手动打开系统车联组件或独立百度 CarLife+")
-                                else host.launch(this@MainActivity, service::record)
-                            }
-                        }
+                        else startLocalCarLife(service)
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     shape = RoundedCornerShape(15.dp),
@@ -1066,6 +1044,10 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(15.dp),
                     ) { Text("在车机画面打开高德完整地图") }
+                    if (selectedHost == LocalCarLifeHost.XIAOMI) {
+                        Text("若导航无语音或没有退出键，请在 CarWith 中将其他地图排在高德前面。无法打开时，先在手机上启动一次高德再试。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     if (!unrestricted) {
                         TextButton(onClick = ::openAppDetails, modifier = Modifier.fillMaxWidth()) {
                             Text("锁屏会断流 · 把省电策略设为「无限制」", color = Orange)
@@ -1139,6 +1121,8 @@ class MainActivity : ComponentActivity() {
                     when {
                         state.connecting -> "连接期间请保持仪表在投屏页面。"
                         state.connected -> state.output
+                        state.model.is500rr -> "退出原厂投屏，手机加入仪表 Wi-Fi，再到连接设置核对网关。"
+                        state.model == InstrumentModel.ZONGSHEN_RC401 -> "让仪表加入手机热点，再到连接设置填写仪表 IP。"
                         else -> "让仪表进入投屏模式，再到连接设置扫描并选择仪表。"
                     },
                     style = MaterialTheme.typography.bodyMedium,
@@ -1234,13 +1218,41 @@ class MainActivity : ComponentActivity() {
             return
         }
         var editingArea by remember(state.model) { mutableStateOf(false) }
+        var readingInstrumentQr by remember(state.model) { mutableStateOf(false) }
+        if (readingInstrumentQr) InstrumentQrDialog { readingInstrumentQr = false }
         Group("输出设置") {
             ModelSelector(service, state)
             Rule()
             Setting(Icons.Outlined.Build, Gray, "显示区域", enabled = !state.outputRunning) { editingArea = true }
             Rule()
             Setting(Icons.Outlined.CheckCircle, Blue, state.connection)
-            if (!state.connected && !state.connecting && !state.model.usesEasyConnBle) {
+            Rule()
+            Setting(Icons.Outlined.Share, Indigo, "仪表二维码") { readingInstrumentQr = true }
+            if (!state.connected && state.model == InstrumentModel.ZONGSHEN_RC401) {
+                var address by remember { mutableStateOf("") }
+                Text("在手机上开启个人热点，让仪表加入。若仪表未激活，请先用原厂应用激活并退出投屏。",
+                    Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
+                androidx.compose.material3.OutlinedTextField(
+                    value = address, singleLine = true,
+                    onValueChange = { address = it.trim().take(15) },
+                    label = { Text("热点设备列表中的仪表 IPv4 地址") },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                Setting(Icons.Outlined.Share, Indigo, "使用本机热点连接仪表", enabled = address.isNotBlank()) {
+                    service.connectRc401(address)
+                }
+            } else if (!state.connected && state.model.is500rr) {
+                var gateway by remember(state.model) { mutableStateOf(service.instrumentGateway()) }
+                Text("请先让手机加入仪表热点。仅在当前 Wi-Fi 的网关与下方地址一致时连接。",
+                    Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
+                androidx.compose.material3.OutlinedTextField(
+                    value = gateway, singleLine = true,
+                    onValueChange = { gateway = it.trim().take(15) },
+                    label = { Text("仪表热点网关 IPv4") },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                Setting(Icons.Outlined.Share, Indigo, "使用当前 Wi-Fi 热点（AP）", enabled = gateway.isNotBlank()) {
+                    service.connectInstrumentAp(gateway)
+                }
+            } else if (!state.connected && !state.connecting && !state.model.usesEasyConnBle) {
                 Rule()
                 Setting(Icons.Outlined.Search, Blue, "扫描仪表", onClick = ::scan)
                 Rule()
@@ -1287,34 +1299,6 @@ class MainActivity : ComponentActivity() {
         if (state.model.usesEasyConnBle) EasyConnBleDashboard(service, state)
         Group("投屏") {
             Text(state.output, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
-            Rule()
-            Setting(Icons.Outlined.PlayArrow, Green, "打开自动投屏（蓝牙/热点联动）", trailing = {
-                Switch(state.autoStart, onCheckedChange = service::setAutoStart)
-            })
-            if (state.model.isZeeho) {
-                Rule()
-                val scaleLabel = when (state.zeehoScale) {
-                    1 -> "满屏拉伸（无黑边）"
-                    2 -> "满屏裁剪"
-                    else -> "适应（默认）"
-                }
-                Setting(Icons.Outlined.Settings, Indigo, "极核画面缩放", scaleLabel, enabled = !state.outputRunning) {
-                    service.selectZeehoScale((state.zeehoScale + 1) % 3)
-                }
-                Rule()
-                val resOptions = listOf("auto" to "自动", "1280x672" to "1280×672（AE8 满屏）", "1024x600" to "1024×600", "1024x480" to "1024×480", "800x480" to "800×480")
-                val currentResIdx = resOptions.indexOfFirst { it.first == state.zeehoResolution }.coerceAtLeast(0)
-                Setting(Icons.Outlined.Settings, Blue, "极核输出分辨率", resOptions[currentResIdx].second, enabled = !state.outputRunning) {
-                    service.selectZeehoResolution(resOptions[(currentResIdx + 1) % resOptions.size].first)
-                }
-                Rule()
-                val fpsOptions = listOf(0, 20, 25, 30)
-                val currentFpsIdx = fpsOptions.indexOf(state.zeehoFps).coerceAtLeast(0)
-                val fpsLabel = if (state.zeehoFps <= 0) "自动" else "${state.zeehoFps} FPS"
-                Setting(Icons.Outlined.Settings, Orange, "极核输出帧率", fpsLabel, enabled = !state.outputRunning) {
-                    service.selectZeehoFps(fpsOptions[(currentFpsIdx + 1) % fpsOptions.size])
-                }
-            }
             Rule()
             if (state.outputRunning) {
                 Setting(ImageVector.vectorResource(R.drawable.ic_stop_screen), Red, "停止仪表投屏") { service.pauseOutput() }
@@ -1421,7 +1405,7 @@ class MainActivity : ComponentActivity() {
             AlertDialog(onDismissRequest = { editingVehicle = false }, title = { Text("车辆名称") },
                 text = {
                     androidx.compose.material3.OutlinedTextField(vehicleName, { vehicleName = it.take(40) },
-                        singleLine = true, label = { Text("NFX car 内的显示名称") })
+                        singleLine = true, label = { Text("CarWithin 内的显示名称") })
                 },
                 confirmButton = {
                     TextButton(onClick = { service.setVehicleLabel(vehicleName); editingVehicle = false }) { Text("保存") }
@@ -1503,9 +1487,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // HyperOS may block a cold launch onto the CarWith display. Keep the current
+    // navigation task intact and return to the existing CarWithin activity.
+    private fun warmUpAmapForXiaomi() {
+        val amap = packageManager.getLaunchIntentForPackage("com.autonavi.minimap")
+            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            ?: return
+        val self = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        runCatching { startActivities(arrayOf(amap, self)) }
+    }
+
     private suspend fun openFullAmap(service: ProjectionService, width: Int, height: Int, resumeExisting: Boolean = false) {
         if (Build.VERSION.SDK_INT < 29 || !fullAmapEnabled) return
-        val amap = if (resumeExisting) {
+        val amap = if (resumeExisting || selectedHost == LocalCarLifeHost.XIAOMI) {
             // The regular launcher brings the map task forward without ending current guidance.
             packageManager.getLaunchIntentForPackage("com.autonavi.minimap")
                 ?.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED) ?: return
@@ -1593,7 +1588,7 @@ internal fun Group(
         val dark = isSystemInDarkTheme()
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = if (dark) UiColor.White.copy(alpha = 0.08f) else UiColor.White.copy(alpha = 0.62f),
+            color = if (dark) UiColor.White.copy(alpha = 0.08f) else UiColor.White.copy(alpha = 0.68f),
             border = BorderStroke(
                 0.8.dp,
                 if (dark) UiColor.White.copy(alpha = 0.20f) else UiColor.White.copy(alpha = 0.88f),

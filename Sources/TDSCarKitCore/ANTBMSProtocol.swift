@@ -127,7 +127,6 @@ public struct ANTBMSProtocol {
     public var bufferedByteCount: Int { bytes.count }
 
     public init() {}
-    public mutating func resetBuffer() { bytes.removeAll() }
 
     public static func crc16<C: Collection>(_ bytes: C) -> UInt16 where C.Element == UInt8 {
         bytes.reduce(UInt16(0xffff)) { result, byte in

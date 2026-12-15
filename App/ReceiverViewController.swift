@@ -848,6 +848,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         #endif
     }
 
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        receiver.discardRenderCaches()
+        customDashboard.discardRenderCaches()
+        let mib = ProjectionMemory.footprintMiB().map { "\($0) MiB" } ?? "未知"
+        log("收到系统内存警告（当前占用 \(mib)），已释放可重建渲染与主题贴图缓存")
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "NFX car"

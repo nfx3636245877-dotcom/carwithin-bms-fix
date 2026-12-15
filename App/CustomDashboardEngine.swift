@@ -277,6 +277,12 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
         stateLock.withLock { forceNextKeyframe = true }
     }
 
+    func discardRenderCaches() {
+        renderQueue.async { [weak self] in
+            self?.renderer.clearSpriteCache()
+        }
+    }
+
     func resetTrip() {
         stateLock.withLock {
             maxSpeedKmh = 0

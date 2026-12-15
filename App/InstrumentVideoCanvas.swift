@@ -35,6 +35,11 @@ final class InstrumentVideoCanvas {
     func reset() {
         bmsImage = nil
         bmsOverlay = nil
+        discardRenderCaches()
+    }
+
+    /// Keep the source overlay and layout so a still map can be recomposed.
+    func discardRenderCaches() {
         scaledOverlay = nil
         scaledOverlaySourceID = nil
         scaledOverlaySize = (0, 0)

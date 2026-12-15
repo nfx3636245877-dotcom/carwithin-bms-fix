@@ -161,6 +161,12 @@ final class NativeReceiver {
     private var customDashboardActive = false
     var onCustomDashboardKeyframeRequest: (() -> Void)?
 
+    func discardRenderCaches() {
+        queue.async { [weak self] in
+            self?.zeeho.discardRenderCaches()
+        }
+    }
+
     /// 独立启动仪表投屏通道（仅连极核/九号仪表，不启 CarPlay / iAP2 / RTSP，更流畅省电）。
     func startStandaloneInstrument(configuration: ReceiverConfiguration, requestNinebotNavigation: (() -> Void)? = nil) {
         queue.async { [weak self] in

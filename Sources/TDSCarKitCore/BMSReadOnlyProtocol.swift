@@ -6,7 +6,7 @@ import Foundation
 public final class BMSReadOnlyProtocol {
     public let family: BMSFamily
     public internal(set) var error: String?
-    var ant = ANTBMSProtocol()
+    public private(set) var ant = ANTBMSProtocol()
     private var antProbe: ANTBMSProtocol.Format = .modern
     private var dl: BMSDLSession?
     var buffer: [UInt8] = []
@@ -42,8 +42,10 @@ public final class BMSReadOnlyProtocol {
     var challenge: UInt8 = 0
     var halted = false
 
-    public init(family: BMSFamily, password: String? = nil, mac: String? = nil) {
+    public init(family: BMSFamily, password: String? = nil, mac: String? = nil,
+                preferredANTFormat: ANTBMSProtocol.Format? = nil) {
         self.family = family
+        if let preferredANTFormat { self.antProbe = preferredANTFormat }
         if family == .dl { dl = BMSDLSession() }
         if family == .lanbao, let password {
             if password.count == 6, password.utf8.allSatisfy({ (48...57).contains($0) }) {
@@ -91,8 +93,11 @@ public final class BMSReadOnlyProtocol {
         pending = nil; buffer.removeAll()
         error = "\(family.shortName) 读取超时"
         switch family {
-        case .ant where ant.format == nil:
-            antProbe = antProbe == .modern ? .legacy : .modern
+        case .ant:
+            ant.resetBuffer()
+            if ant.format == nil {
+                antProbe = antProbe == .modern ? .legacy : .modern
+            }
         case .yanyang:
             if yyLayout == 0 {
                 if command == 63 { yyProbe += 1 }

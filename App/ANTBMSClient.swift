@@ -45,6 +45,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private var lastValidAt: TimeInterval?
     private var retryDelay: TimeInterval = 2
     private var disconnecting: [UUID: TimeInterval] = [:]
+    private var rememberedANTFormats: [UUID: ANTBMSProtocol.Format] = [:]
     private var reconnectPolicy = BMSReconnectPolicy()
     private var foregroundObserver: NSObjectProtocol?
     private var access: BMSAccessStore.Access?
@@ -72,7 +73,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         pendingSelection?.family ?? savedFamily ?? .ant
     }
     var freshReading: ANTBMSReading? {
-        let maxAge: TimeInterval = selectedFamily == .ant ? 20 : 8
+        let maxAge: TimeInterval = selectedFamily == .ant ? 35 : 8
         guard let sample, ProcessInfo.processInfo.systemUptime - sample.uptime <= maxAge else { return nil }
         return sample.reading
     }
@@ -285,7 +286,8 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             scanRequested = false
             reconnectWork?.cancel(); reconnectWork = nil
             central.stopScan();scanTimeout?.cancel();peripheral=target;target.delegate=self
-            parser=BMSReadOnlyProtocol(family:family,password:access?.password,mac:access?.mac)
+            parser=BMSReadOnlyProtocol(family:family,password:access?.password,mac:access?.mac,
+                                       preferredANTFormat: family == .ant ? rememberedANTFormats[id] : nil)
             connectedAt=now
             update("正在连接 \(selectedName)（\(family.shortName)）…", phase: .connecting);central.connect(target)
         } else {scanRequested=true;beginScan()}
@@ -466,11 +468,11 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             else if selectedFamily == .ant, links.count > 1 { firstTimeout = 10.0 }
             else if selectedFamily == .ant { firstTimeout = 18.0 }
             else { firstTimeout = 12.0 }
-            let steadyTimeout = selectedFamily == .ant ? 25.0 : 12.0
+            let steadyTimeout = selectedFamily == .ant ? 12.0 : 12.0
             if now-(lastValidAt ?? channelAt)>(lastValidAt == nil ? firstTimeout:steadyTimeout){
                 if let error=parser.error{onLog?(error)}
                 if selectedFamily == .ant, lastValidAt != nil {
-                    failConnection(CWL("蚂蚁 BMS 实时数据中断，正在重连已选设备"))
+                    failConnection(CWL("蚂蚁 BMS 实时数据中断，正在重连已选设备"), preserveSample: true)
                 } else {
                     nextChannel()
                 }
@@ -501,15 +503,18 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             if writePending{return}
         }
     }
-    private func failConnection(_ message:String, phase: BMSConnectionPhase = .reconnecting){clearConnection();update(message, phase: phase);scheduleReconnect()}
-    private func clearConnection() {
+    private func failConnection(_ message:String, phase: BMSConnectionPhase = .reconnecting, preserveSample: Bool = false){clearConnection(preserveSample: preserveSample);update(message, phase: phase);scheduleReconnect()}
+    private func clearConnection(preserveSample: Bool = false) {
         let previous=peripheral
+        if let previous, selectedFamily == .ant, let fmt = parser.ant.format {
+            rememberedANTFormats[previous.identifier] = fmt
+        }
         if let previous, previous.identifier == selectedID, selectedFamily == .luxing {
             reconnectPolicy.disconnected(id: previous.identifier, family: .luxing)
             discovered.removeValue(forKey: previous.identifier)
             onLog?("陆行连接已清理，下次重连先重新扫描已选设备")
         }
-        peripheral=nil;writer=nil;reader=nil;sample=nil;connectedAt=nil;channelAt=nil;lastValidAt=nil
+        peripheral=nil;writer=nil;reader=nil;if !preserveSample { sample=nil };connectedAt=nil;channelAt=nil;lastValidAt=nil
         links=[];linkIndex = -1;remainingServices=0;writePending=false;sendQueue=[];access=nil
         parser=BMSReadOnlyProtocol(family:.ant)
         previous?.delegate=nil

@@ -202,7 +202,7 @@ internal class LanPreviewServer(
         val PAGE = """
             <!doctype html><html lang="zh-CN"><meta charset="utf-8">
             <meta name="viewport" content="width=device-width,initial-scale=1">
-            <title>CarWithin</title><base href="/__SESSION__/">
+            <title>NFX car</title><base href="/__SESSION__/">
             <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#10151d;color:white;font:16px system-ui}
             #screen{position:relative;width:100%;height:100%;touch-action:none;user-select:none}
             img,video{width:100%;height:100%;object-fit:contain;pointer-events:none}

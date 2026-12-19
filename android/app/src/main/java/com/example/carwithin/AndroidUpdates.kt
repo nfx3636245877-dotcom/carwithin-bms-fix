@@ -10,8 +10,8 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 internal object AndroidUpdates {
-    const val REPO = "https://github.com/xmz28/CarWithin"
-    private const val API = "https://api.github.com/repos/xmz28/CarWithin/releases"
+    const val REPO = "https://github.com/nfx3636245877-dotcom/carwithin-bms-fix"
+    private const val API = "https://api.github.com/repos/nfx3636245877-dotcom/carwithin-bms-fix/releases"
     private const val MANIFEST = "update.json"
     private const val DAY = 24 * 60 * 60 * 1000L
     private val safeTag = Regex("(?:android-)?v[0-9]+(?:\\.[0-9]+){1,2}")
@@ -114,7 +114,8 @@ internal object AndroidUpdates {
         if (entry.optBoolean("draft") || entry.optBoolean("prerelease") || !safeTag.matches(tag)) return null
         val assets = entry.optJSONArray("assets") ?: return null
         val manifest = assets.asset(MANIFEST)
-        val apk = assets.asset("CarWithin-Android-${tag.substringAfter('v')}.apk")
+        val apk = assets.asset("NFX-car-Android-${tag.substringAfter('v')}.apk")
+            ?: assets.asset("CarWithin-Android-${tag.substringAfter('v')}.apk")
         if (manifest == null && !(includeLegacy && tag.startsWith("android-") && apk != null)) return null
         val published = entry.optString("published_at").takeUnless { it == "null" }.orEmpty()
         val title = entry.optString("name").takeUnless { it.isBlank() || it == "null" } ?: tag
@@ -159,7 +160,7 @@ internal object AndroidUpdates {
         val connection = URL(address).openConnection() as HttpsURLConnection
         connection.connectTimeout = 7000
         connection.readTimeout = 7000
-        connection.setRequestProperty("User-Agent", "CarWithin-Android/" + BuildConfig.VERSION_NAME)
+        connection.setRequestProperty("User-Agent", "NFX-car-Android/" + BuildConfig.VERSION_NAME)
         try {
             check(connection.responseCode == 200) { "GitHub 返回 HTTP " + connection.responseCode }
             val bytes = connection.inputStream.use { stream ->

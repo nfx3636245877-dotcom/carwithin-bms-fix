@@ -135,7 +135,7 @@ internal fun AndroidReleaseDetailsScreen(
                                 Text(if (detail.preview) "$status · 界面预览" else status,
                                     color = colors.primary, style = MaterialTheme.typography.labelLarge)
                             }
-                            Text(update?.let { "CarWithin ${it.version}" } ?: release.name,
+                            Text(update?.let { "NFX car ${it.version}" } ?: release.name,
                                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 update?.let { ReleaseMetadata("发布构建 ${it.build}") }

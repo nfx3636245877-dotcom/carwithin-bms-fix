@@ -29,6 +29,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let customDashboardStartButton = UIButton(type: .system)
     private let customDashboardStatus = UILabel()
     private var customDashboardSize: (width: Int, height: Int) = (1280, 672)
+    private var lastCustomDashboardCardKey = ""
+    private var frostedGlassCards: [UIView] = []
     private var standaloneDashboardRunning = false
     private var pickingDashboardWallpaper = false
     private static let customDashboardModeKey = "customDashboardModeEnabled"
@@ -607,7 +609,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var ae6Pressure = AE6CachePressure()
     private weak var updateSheet: UIViewController?
     private var updateSheetAutomatic = false
-    private static let projectURL = URL(string: "https://github.com/xmz28/CarWithin")!
+    private static let projectURL = URL(string: "https://github.com/nfx3636245877-dotcom/carwithin-bms-fix")!
     private static let releasesURL = projectURL.appendingPathComponent("releases")
     private static let authorURL = URL(string: "https://v.douyin.com/x64M2NbYj0A/")!
     private var lines: [String] = []
@@ -1706,6 +1708,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private func applyAppearance() {
         // iOS flips light/dark while taking the app-switcher snapshot; ignore changes off screen.
         guard UIApplication.shared.applicationState != .background else { return }
+        refreshFrostedGlassBorders()
         let choice = ReceiverConfiguration.Appearance(rawValue: appearanceControl.selectedSegmentIndex) ?? .system
         let night: Bool
         switch choice {
@@ -1793,6 +1796,22 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         guard let host = HTTPSConfiguration.host(address: address) else { return nil }
         return "https://\(host):\(port)"
     }
+    private func frostedGlassBorderColor() -> CGColor {
+        let color = UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.20)
+                : UIColor.white.withAlphaComponent(0.75)
+        }
+        return color.resolvedColor(with: traitCollection).cgColor
+    }
+
+    private func refreshFrostedGlassBorders() {
+        let border = frostedGlassBorderColor()
+        for card in frostedGlassCards {
+            card.layer.borderColor = border
+        }
+    }
+
     private func applyFrostedGlass(to card: UIStackView, cornerRadius: CGFloat) {
         card.backgroundColor = UIColor { trait in
             trait.userInterfaceStyle == .dark
@@ -1803,11 +1822,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         card.layer.cornerCurve = .continuous
         card.clipsToBounds = true
         card.layer.borderWidth = 0.75
-        card.layer.borderColor = UIColor { trait in
-            trait.userInterfaceStyle == .dark
-                ? UIColor.white.withAlphaComponent(0.20)
-                : UIColor.white.withAlphaComponent(0.75)
-        }.cgColor
+        card.layer.borderColor = frostedGlassBorderColor()
+        if !frostedGlassCards.contains(where: { $0 === card }) {
+            frostedGlassCards.append(card)
+        }
         if card.subviews.first(where: { $0.tag == 91042 }) == nil {
             let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
             blur.tag = 91042
@@ -3160,6 +3178,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         pictureInPicture.awaitAutomaticStart()
     }
     @objc private func becameActive() {
+        applyAppearance()
+        refreshCustomDashboardCard()
         refreshNetworkAddresses()
         refreshProjectionActivity()
         runPendingProjectionCommand()
@@ -5474,7 +5494,14 @@ extension ReceiverViewController: PHPickerViewControllerDelegate {
         statusLabel.text = "独立自定义仪表投屏运行中（未启 CarPlay）"
         UIApplication.shared.isIdleTimerDisabled = true
         prepareExternalOutput(configuration: config)
-        receiver.startStandaloneInstrument(configuration: config)
+        let requestNinebotNavigation: (() -> Void)? = retriesNinebotNavigation && ninebotVehicle?.garage.selected != nil
+            ? { [weak self] in
+                guard let self, self.running, self.standaloneDashboardRunning,
+                      self.retriesNinebotNavigation else { return }
+                self.ninebotVehicle?.retryNavigationForWiFiRecovery()
+            } : nil
+        receiver.startStandaloneInstrument(configuration: config, requestNinebotNavigation: requestNinebotNavigation)
+        beginVehicleProjection()
         customDashboard.start(width: config.width, height: config.height, fps: 30)
         refreshCustomDashboardCard()
     }
@@ -5511,8 +5538,29 @@ extension ReceiverViewController: PHPickerViewControllerDelegate {
     }
 
     private func refreshCustomDashboardCard() {
+        guard UIApplication.shared.applicationState != .background else { return }
         let themeName = customDashboard.currentThemeDisplayName
         let total = customDashboard.totalInstalledThemeCount
+        let bmsText: String
+        if let r = latestProjectionReading {
+            bmsText = String(format: "BMS %d%% · %.1fV · %dW", r.stateOfCharge, r.voltage, r.power)
+        } else {
+            bmsText = "BMS 未连接"
+        }
+        let demoBadge = customDashboard.isDemoMode ? " · 模拟骑行中" : ""
+        let modeText: String
+        if standaloneDashboardRunning {
+            modeText = "独立仪表投屏中（\(themeName)\(demoBadge) · 不占 CarPlay）"
+        } else if isCustomDashboardMode {
+            modeText = "当前画面：自定义仪表（\(themeName)\(demoBadge)）"
+        } else {
+            modeText = "当前画面：CarPlay 导航"
+        }
+        let statusLine = "\(modeText) · \(bmsText)"
+        let cardKey = "\(themeName)|\(total)|\(standaloneDashboardRunning)|\(isCustomDashboardMode)|\(statusLine)"
+        guard cardKey != lastCustomDashboardCardKey else { return }
+        lastCustomDashboardCardKey = cardKey
+
         var cfg = customDashboardThemeButton.configuration ?? .tinted()
         cfg.title = "主题与市场：\(themeName)（已装 \(total) 套）"
         cfg.image = UIImage(systemName: "paintbrush.pointed.fill")
@@ -5534,22 +5582,7 @@ extension ReceiverViewController: PHPickerViewControllerDelegate {
         startCfg.imagePadding = 7
         customDashboardStartButton.configuration = startCfg
 
-        let bmsText: String
-        if let r = latestProjectionReading {
-            bmsText = String(format: "BMS %d%% · %.1fV · %dW", r.stateOfCharge, r.voltage, r.power)
-        } else {
-            bmsText = "BMS 未连接"
-        }
-        let demoBadge = customDashboard.isDemoMode ? " · 模拟骑行中" : ""
-        let modeText: String
-        if standaloneDashboardRunning {
-            modeText = "独立仪表投屏中（\(themeName)\(demoBadge) · 不占 CarPlay）"
-        } else if isCustomDashboardMode {
-            modeText = "当前画面：自定义仪表（\(themeName)\(demoBadge)）"
-        } else {
-            modeText = "当前画面：CarPlay 导航"
-        }
-        customDashboardStatus.text = "\(modeText) · \(bmsText)"
+        customDashboardStatus.text = statusLine
         customDashboardModeControl.selectedSegmentIndex = isCustomDashboardMode ? 1 : 0
     }
 

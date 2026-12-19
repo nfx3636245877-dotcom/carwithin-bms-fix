@@ -28,7 +28,7 @@ final class ReleaseDownload: NSObject, ObservableObject, URLSessionDownloadDeleg
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
         self.session = session
         var request = URLRequest(url: asset.browser_download_url)
-        request.setValue("CarWithin-iOS", forHTTPHeaderField: "User-Agent")
+        request.setValue("NFX-car-iOS", forHTTPHeaderField: "User-Agent")
         let task = session.downloadTask(with: request)
         task.taskDescription = identifier
         self.task = task
@@ -131,7 +131,7 @@ struct ReleaseHistoryView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text(release.name ?? "CarWithin \(release.version)")
+                            Text(release.name ?? "NFX car \(release.version)")
                                 .foregroundStyle(.primary)
                             Spacer()
                             if ReleaseVersion(release.version) == ReleaseVersion(installed) {
@@ -225,7 +225,7 @@ struct ReleaseDetailView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Label(status, systemImage: automatic ? "arrow.down.circle" : "info.circle")
                         .font(.subheadline.weight(.medium)).foregroundStyle(.blue)
-                    Text("CarWithin \(release.version)").font(.title2.bold())
+                    Text("NFX car \(release.version)").font(.title2.bold())
                     if let update = release.update {
                         Text(CWL("发布构建 {1}", [String(describing: update.build)])).font(.subheadline).foregroundStyle(.secondary)
                     }

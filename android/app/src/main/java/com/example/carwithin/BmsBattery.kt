@@ -194,6 +194,12 @@ internal class BmsBattery(
     var jbdMac = ""
     private var buffer = ByteArray(0)
     private var lastReading = 0L
+    private var lastReadingValue: BmsReading? = null
+    private var hadOverlayReading = false
+    private var subscribedAt = 0L
+    private var lastValidAt = 0L
+    private var antUsedNoResponse = false
+    private val antForceWriteDefault = mutableSetOf<String>()
     private var jkVersion = 0
     private val timeout = Runnable { disconnect("连接或订阅超时") }
     private val scanLimit = Runnable { stopScan() }
@@ -202,11 +208,43 @@ internal class BmsBattery(
             val connection = gatt ?: return
             val target = write ?: return
             val kind = protocol ?: return
-            val type = if (target.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0)
-                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            val now = SystemClock.elapsedRealtime()
+            if (kind == ReadOnlyBms.ANT) {
+                val referenceAt = if (lastValidAt > 0L) lastValidAt else subscribedAt
+                if (referenceAt > 0L && now - referenceAt >= 15_000L) {
+                    val address = connection.device.address
+                    if (lastValidAt == 0L && antUsedNoResponse &&
+                        target.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0 &&
+                        address !in antForceWriteDefault
+                    ) {
+                        antForceWriteDefault.add(address)
+                        antUsedNoResponse = false
+                        subscribedAt = now
+                        buffer = ByteArray(0)
+                    } else {
+                        buffer = ByteArray(0)
+                        disconnect(
+                            if (lastValidAt > 0L) "蚂蚁 BMS 实时数据中断，正在重连" else "蚂蚁 BMS 读取超时，正在重连",
+                            preserveAntSample = true,
+                        )
+                        return
+                    }
+                }
+            }
+            val type = if (kind == ReadOnlyBms.ANT &&
+                target.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0 &&
+                connection.device.address !in antForceWriteDefault
+            ) {
+                antUsedNoResponse = true
+                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            } else if (target.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) {
+                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            } else {
+                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            }
             val request = try {
                 when {
-                    kind.hasSession -> session?.request(SystemClock.elapsedRealtime())
+                    kind.hasSession -> session?.request(now)
                     kind == ReadOnlyBms.JK -> jkRead(if (jkVersion == 0) 0x97 else 0x96)
                     else -> kind.request
                 }
@@ -222,7 +260,10 @@ internal class BmsBattery(
                     connection.writeCharacteristic(target)
                 }
             }
-            if (SystemClock.elapsedRealtime() - lastReading >= 5000) {
+            val staleLimit = if (kind == ReadOnlyBms.ANT) 45_000L else 8_000L
+            if (lastReading == 0L || now - lastReading >= staleLimit) {
+                lastReadingValue = null
+                hadOverlayReading = false
                 mutable.value = mutable.value.copy(reading = null, status = (session as? JbdBmsSession)?.error ?: "等待有效电池数据")
                 overlay(null)
             }
@@ -295,7 +336,11 @@ internal class BmsBattery(
 
     private fun connectSelected(selection: BmsDevice) {
         stopScan()
-        disconnect("")
+        val keepExistingAnt = selection.protocol == ReadOnlyBms.ANT &&
+            selection.device.address == mutable.value.address &&
+            lastReadingValue != null &&
+            SystemClock.elapsedRealtime() - lastReading < 45_000L
+        disconnect("", preserveAntSample = keepExistingAnt)
         protocol = selection.protocol
         session = try {
             when {
@@ -368,6 +413,9 @@ internal class BmsBattery(
                 if (status != BluetoothGatt.GATT_SUCCESS) disconnect("订阅电池数据失败")
                 else {
                     main.removeCallbacks(timeout)
+                    subscribedAt = SystemClock.elapsedRealtime()
+                    lastValidAt = 0L
+                    antUsedNoResponse = false
                     mutable.value = mutable.value.copy(status = "等待读数")
                     poll.run()
                 }
@@ -434,28 +482,50 @@ internal class BmsBattery(
     }
 
     private fun publish(reading: BmsReading) {
-        lastReading = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        lastReading = now
+        lastValidAt = now
+        lastReadingValue = reading
+        hadOverlayReading = true
+        antUsedNoResponse = false
         mutable.value = mutable.value.copy(reading = reading, status = "只读连接")
         overlay(reading)
     }
 
-    fun disconnect(message: String = "") {
+    fun disconnect(message: String = "", preserveAntSample: Boolean = false) {
         val retryAnt = message.isNotEmpty() && protocol == ReadOnlyBms.ANT
+        val keepSample = (preserveAntSample || retryAnt) &&
+            lastReadingValue != null &&
+            SystemClock.elapsedRealtime() - lastReading < 45_000L
         main.removeCallbacks(timeout)
         main.removeCallbacks(poll)
         val previous = gatt
         gatt = null
         runCatching { previous?.close() }
-        if (write != null) overlay(null)
+        if (!keepSample && (write != null || hadOverlayReading)) {
+            hadOverlayReading = false
+            overlay(null)
+        }
         write = null
         notify = null
         session?.close()
         session = null
         protocol = null
         buffer = ByteArray(0)
-        lastReading = 0
+        subscribedAt = 0L
+        lastValidAt = 0L
+        antUsedNoResponse = false
+        if (!keepSample) {
+            lastReading = 0
+            lastReadingValue = null
+        }
         jkVersion = 0
-        mutable.value = mutable.value.copy(connected = null, address = null, reading = null, status = message)
+        mutable.value = mutable.value.copy(
+            connected = if (keepSample) mutable.value.connected else null,
+            address = if (keepSample) mutable.value.address else null,
+            reading = if (keepSample) lastReadingValue else null,
+            status = message,
+        )
         if (retryAnt) onAntDisconnected()
     }
 

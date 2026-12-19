@@ -293,8 +293,12 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
             startedAt = Date()
             speedFusion.reset()
         }
-        demoGenerator.reset()
-        lastLocation = nil
+        renderQueue.async { [weak self] in
+            self?.demoGenerator.reset()
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.lastLocation = nil
+        }
     }
 
     /// Renders a live preview image for the home-screen card on a background queue.
@@ -640,6 +644,7 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
     private var marketplaceLoading = false
     private var marketplaceError: String?
     private var downloadingInstallIds: Set<String> = []
+    private var dimApplyWorkItem: DispatchWorkItem?
 
     init(engine: CustomDashboardEngine, onChanged: @escaping () -> Void, onLog: @escaping (String) -> Void) {
         self.engine = engine
@@ -686,6 +691,7 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
         dimSlider.minimumValue = 0.0
         dimSlider.maximumValue = 0.80
         dimSlider.addTarget(self, action: #selector(dimSliderChanged), for: .valueChanged)
+        dimSlider.addTarget(self, action: #selector(dimSliderEnded), for: [.touchUpInside, .touchUpOutside, .touchCancel])
         let dimRow = UIStackView(arrangedSubviews: [dimLabel, dimSlider])
         dimRow.axis = .horizontal
         dimRow.alignment = .center
@@ -713,6 +719,8 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
         marketStatusLabel.textColor = .secondaryLabel
         marketStatusLabel.numberOfLines = 2
         marketStatusLabel.isHidden = true
+        marketStatusLabel.isUserInteractionEnabled = true
+        marketStatusLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(retryMarketplaceTapped)))
 
         let headerStack = UIStackView(arrangedSubviews: [previewImageView, filterControl, switchesRow, dimRow, actionRow, marketStatusLabel])
         headerStack.axis = .vertical
@@ -841,9 +849,29 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
         onLog(engine.isLowSpeedScale25 ? "速度表满刻度已切换为 25 km/h" : "速度表满刻度已恢复 120 km/h")
     }
 
+    @objc private func retryMarketplaceTapped() {
+        guard isMarketplaceTab, !marketplaceLoading else { return }
+        loadMarketplaceIfNeeded(forceRefresh: true)
+    }
+
     @objc private func dimSliderChanged() {
         let value = Double(dimSlider.value)
         dimLabel.text = String(format: "壁纸压暗 %d%%", Int((value * 100).rounded()))
+        dimApplyWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.applyDimValue(value)
+        }
+        dimApplyWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+    }
+
+    @objc private func dimSliderEnded() {
+        dimApplyWorkItem?.cancel()
+        dimApplyWorkItem = nil
+        applyDimValue(Double(dimSlider.value))
+    }
+
+    private func applyDimValue(_ value: Double) {
         engine.setWallpaperDimStrength(value)
         engine.renderPreviewImage(width: 640, height: 336) { [weak self] image in
             guard let self, let image else { return }

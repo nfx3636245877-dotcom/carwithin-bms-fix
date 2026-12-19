@@ -73,7 +73,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         pendingSelection?.family ?? savedFamily ?? .ant
     }
     var freshReading: ANTBMSReading? {
-        let maxAge: TimeInterval = selectedFamily == .ant ? 35 : 8
+        let maxAge: TimeInterval = selectedFamily == .ant ? 45 : 8
         guard let sample, ProcessInfo.processInfo.systemUptime - sample.uptime <= maxAge else { return nil }
         return sample.reading
     }
@@ -357,7 +357,8 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     private func disconnected(_ item:CBPeripheral,_ reason:String) {
         if disconnecting.removeValue(forKey: item.identifier) != nil {if enabled,peripheral==nil{scheduleReconnect()};return}
         guard item === peripheral else{return}
-        clearConnection();guard enabled else{return};update(reason+"，等待重连", phase: .reconnecting);scheduleReconnect()
+        let keepSample = selectedFamily == .ant && enabled && automaticReconnect && pendingSelection == nil
+        clearConnection(preserveSample: keepSample);guard enabled else{return};update(reason+"，等待重连", phase: .reconnecting);scheduleReconnect()
     }
     func peripheral(_ item:CBPeripheral,didDiscoverServices error:Error?) {
         guard enabled,item === peripheral else{return}
@@ -402,8 +403,10 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         }
         writer = next.writer
         reader = next.reader
-        sendQueue=[];writePending=false;sample=nil;lastValidAt=nil
-        parser=BMSReadOnlyProtocol(family:selectedFamily,password:access?.password,mac:access?.mac)
+        let keepSample = selectedFamily == .ant && pendingSelection == nil
+        sendQueue=[];writePending=false;if !keepSample { sample=nil };lastValidAt=nil
+        parser=BMSReadOnlyProtocol(family:selectedFamily,password:access?.password,mac:access?.mac,
+                                   preferredANTFormat: selectedFamily == .ant ? rememberedANTFormats[item.identifier] : nil)
         channelAt=ProcessInfo.processInfo.systemUptime
         update("正在订阅 \(selectedFamily.shortName) 候选通道 \(linkIndex+1)/\(links.count)…", phase: .subscribing)
         if next.reader.isNotifying {
@@ -468,7 +471,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             else if selectedFamily == .ant, links.count > 1 { firstTimeout = 10.0 }
             else if selectedFamily == .ant { firstTimeout = 18.0 }
             else { firstTimeout = 12.0 }
-            let steadyTimeout = selectedFamily == .ant ? 12.0 : 12.0
+            let steadyTimeout = selectedFamily == .ant ? 15.0 : 12.0
             if now-(lastValidAt ?? channelAt)>(lastValidAt == nil ? firstTimeout:steadyTimeout){
                 if let error=parser.error{onLog?(error)}
                 if selectedFamily == .ant, lastValidAt != nil {
@@ -487,15 +490,21 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         let now=ProcessInfo.processInfo.systemUptime
         guard let frame=parser.nextRequest(now:now) else{return}
         guard parser.permitsRequest(frame) else{failConnection("已阻止非读取命令");return}
-        let type: CBCharacteristicWriteType = writer.properties.contains(.write) ? .withResponse : .withoutResponse
+        let type = writeType(for: writer)
         let maximum=item.maximumWriteValueLength(for:type)
         guard maximum>0 else{failConnection("BMS 写入长度不可用");return}
         sendQueue=stride(from:0,to:frame.count,by:maximum).map{frame.subdata(in:$0..<min($0+maximum,frame.count))}
         queuedAt=now;pumpWrites()
     }
+    private func writeType(for writer: CBCharacteristic) -> CBCharacteristicWriteType {
+        if selectedFamily == .ant, writer.properties.contains(.writeWithoutResponse) {
+            return .withoutResponse
+        }
+        return writer.properties.contains(.write) ? .withResponse : .withoutResponse
+    }
     private func pumpWrites() {
         guard enabled,let item=peripheral,item.state == .connected,let writer,!writePending else{return}
-        let type: CBCharacteristicWriteType = writer.properties.contains(.write) ? .withResponse : .withoutResponse
+        let type = writeType(for: writer)
         while !sendQueue.isEmpty {
             if type == .withoutResponse && !item.canSendWriteWithoutResponse{return}
             let part=sendQueue.removeFirst();writePending=type == .withResponse

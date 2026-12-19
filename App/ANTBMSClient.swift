@@ -485,7 +485,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
                    !antForceWriteWithResponse.contains(id) {
                     antForceWriteWithResponse.insert(id)
                     antUsedWithoutResponse = false
-                    channelAt = now
+                    self.channelAt = now
                     sendQueue = []; writePending = false
                     onLog?("蚂蚁 BMS 无应答写入无返回，自动切回带应答写入重试")
                     poll()

@@ -397,6 +397,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let zxmotoPortField = UITextField()
     private let zxmotoStatus = StatusLabel()
     private func updateZxMotoStatus(_ message: String) { zxmotoStatus.text = message }
+    private let carLinkCardStatus = UILabel()
     private let carLifeCard = UIStackView()
     private let airPlayCard = UIStackView()
     private let carLifeCardStatus = UILabel()
@@ -3618,6 +3619,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         // Light/dark changes were ignored while off screen; send the current state once.
         DispatchQueue.main.async { [weak self] in self?.applyAppearance() }
     }
+    private func stopVogeTestPattern() {}
+
     @objc private func backgrounded() {
         invalidateInstrumentScan()
         stopVogeTestPattern()

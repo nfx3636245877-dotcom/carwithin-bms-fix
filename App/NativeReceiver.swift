@@ -777,7 +777,6 @@ final class NativeReceiver {
         }
         activeMedia?.touch(contacts)
     }
-    }
     private var zeehoConfirmHeld = false
     private var zeehoTouchPoints: [Int: TouchPoint] = [:]
 

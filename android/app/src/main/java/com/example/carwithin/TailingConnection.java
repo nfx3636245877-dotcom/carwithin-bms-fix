@@ -2,7 +2,6 @@ package com.example.carwithin;
 
 import android.os.Build;
 import android.util.Base64;
-import android.view.MotionEvent;
 import org.json.JSONObject;
 import java.io.*;
 import java.net.*;
@@ -76,8 +75,6 @@ final class TailingConnection implements AutoCloseable {
     private int videoPort(){return profile.zontes150D()?10710:10920;}
     private int mediaPort(){return profile.zontes150D()?10711:10921;}
     private volatile int mediaWidth,mediaHeight;
-    private volatile int reportedWidth,reportedHeight;
-    private int loggedTouchSamples;
     int mediaWidth(){return mediaWidth;}
     int mediaHeight(){return mediaHeight;}
     private String brand(){return profile.easyConn()?"EasyConn":zeeho()?"极核":"台铃";}
@@ -331,9 +328,8 @@ final class TailingConnection implements AutoCloseable {
         display.getRealSize(size);
         int[] phone = {size.x, size.y, display.getRotation()};
         int width=mode==2?Math.min(phone[0],phone[1]):phone[0],height=mode==2?Math.max(phone[0],phone[1]):phone[1];
-        boolean requestTouch = zeeho() && profile.width() == 1280 && profile.height() == 672;
         return new JSONObject().put("displayRotation",mode==2?0:phone[2]).put("width",width).put("height",height)
-                .put("enableAccessibility",requestTouch).put("enableAOAHid",false).put("mode",mode).toString();
+                .put("enableAccessibility",false).put("enableAOAHid",false).put("mode",mode).toString();
     }
     private static JSONObject json(TailingProtocol.Message m)throws Exception{return new JSONObject(new String(m.payload(),StandardCharsets.UTF_8));}
     private String phoneInfo(String huid)throws Exception {
@@ -792,57 +788,6 @@ final class TailingConnection implements AutoCloseable {
             }
         }
     }
-    private void handleTouchPayload(byte[] payload) {
-        if (payload == null || payload.length == 0) return;
-        int type = -1, x = -1, y = -1, slot = 0;
-        boolean parsed = false;
-        if (payload[0] == '{') {
-            try {
-                int len = payload.length;
-                while (len > 0 && payload[len - 1] == 0) len--;
-                JSONObject obj = new JSONObject(new String(payload, 0, len, StandardCharsets.UTF_8));
-                if (obj.has("x") && obj.has("y")) {
-                    x = obj.optInt("x", -1);
-                    y = obj.optInt("y", -1);
-                    type = obj.has("type") ? obj.optInt("type", 1) : obj.optInt("action", 1);
-                    slot = obj.has("slot") ? obj.optInt("slot", 0) : obj.optInt("id", 0);
-                    parsed = x >= 0 && x <= 2560 && y >= 0 && y <= 1600;
-                }
-            } catch (Exception ignored) {}
-        }
-        if (!parsed && payload.length >= 16) {
-            ByteBuffer bb = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
-            if ((bb.getShort(2) & 0xffff) == 0 && (bb.getShort(6) & 0xffff) == 0 && (bb.getShort(10) & 0xffff) == 0) {
-                int t = bb.getInt(0), px = bb.getInt(4), py = bb.getInt(8), ps = bb.getInt(12);
-                if (t >= 0 && t <= 4 && px >= 0 && px <= 2560 && py >= 0 && py <= 1600 && ps >= 0 && ps <= 15) {
-                    type = t; x = px; y = py; slot = ps; parsed = true;
-                }
-            }
-        }
-        if (!parsed && payload.length >= 8) {
-            ByteBuffer bb = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
-            int[] bases = new int[]{0, 8};
-            for (int base : bases) {
-                if (payload.length < base + 8) continue;
-                int t = bb.getShort(base) & 0xffff;
-                int px = bb.getShort(base + 2) & 0xffff;
-                int py = bb.getShort(base + 4) & 0xffff;
-                int ps = bb.getShort(base + 6) & 0xffff;
-                if (t <= 4 && px <= 2560 && py <= 1600) {
-                    type = t; x = px; y = py; slot = ps; parsed = true;
-                    break;
-                }
-            }
-        }
-        if (!parsed) return;
-        int refW = reportedWidth > 0 ? reportedWidth : (mediaWidth > 0 ? mediaWidth : profile.width());
-        int refH = reportedHeight > 0 ? reportedHeight : (mediaHeight > 0 ? mediaHeight : profile.height());
-        float nx = Math.max(0f, Math.min(1f, x / (float) Math.max(refW - 1, 1)));
-        float ny = Math.max(0f, Math.min(1f, y / (float) Math.max(refH - 1, 1)));
-        int action = (type == 1) ? MotionEvent.ACTION_DOWN : (type == 2 ? MotionEvent.ACTION_MOVE : MotionEvent.ACTION_UP);
-        listener.onTouch(action, nx, ny);
-    }
-
     void send(byte[] jpeg)throws IOException {
         check();Socket s=video;if(s==null)throw new IOException("台铃视频通道未连接");
         s.setSoTimeout(5000);

@@ -3277,22 +3277,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         guard (1...196).contains(Int(channelField.text ?? "") ?? 36) else { return }
         instrumentAutoStartProbing = true
         let generation = instrumentAutoStartGeneration
-        let autoZeehoSubnet = isZeehoAutoStartOutput && usesAutomaticZeehoAddress
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let verified: Bool
-            if autoZeehoSubnet {
-                verified = TailingDiscovery.probeAutoStart(localIP: endpoint.local,
-                                                           phoneType: endpoint.phoneType,
-                                                           hello: nil) != nil
-            } else {
-                verified = endpoint.targets.contains {
-                    if let mode = endpoint.ninebot {
-                        return NinebotOutput.verifyInstrument(localIP: endpoint.local, targetIP: $0, mode: mode)
-                    }
-                    let hello = endpoint.shouqu ? (try? ShouquProtocol.hello) : nil
-                    return PxcAutoStartProbe.verify(localIP: endpoint.local, targetIP: $0,
-                                                    phoneType: endpoint.phoneType, hello: hello)
+            let verified = endpoint.targets.contains {
+                if let mode = endpoint.ninebot {
+                    return NinebotOutput.verifyInstrument(localIP: endpoint.local, targetIP: $0, mode: mode)
                 }
+                let hello = endpoint.shouqu ? (try? ShouquProtocol.hello) : nil
+                return PxcAutoStartProbe.verify(localIP: endpoint.local, targetIP: $0,
+                                                phoneType: endpoint.phoneType, hello: hello)
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

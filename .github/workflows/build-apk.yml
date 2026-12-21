@@ -62,7 +62,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="android-v${VERSION}-bms-fix"
-          TITLE="NFX car Android ${TAG}（毛玻璃极简 UI + 新图标 + BMS 稳定性优化）"
+          TITLE="NFX car Android ${TAG}（同步 CarWithin Android 1.2.1 + 毛玻璃 UI + 蚂蚁 BMS 修复）"
           APK_PATH="dist-android/${APK_NAME}"
           NOTES="基于原项目 @xmz28 / xmz28/CarWithin Android 同步构建（${TAG}）：
           - 同步改名为 NFX car 并更换 3D 毛玻璃仪表图标

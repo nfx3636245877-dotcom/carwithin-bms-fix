@@ -211,7 +211,6 @@ internal class BmsBattery(
     private var lastReading = 0L
     private var lastReadingValue: BmsReading? = null
     private var hadOverlayReading = false
-    private var subscribedAt = 0L
     private var lastValidAt = 0L
     private var antUsedNoResponse = false
     private val antForceWriteDefault = mutableSetOf<String>()

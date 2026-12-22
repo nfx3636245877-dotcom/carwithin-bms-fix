@@ -271,7 +271,33 @@ final class ZeehoOutput {
         private var active: Bool { lock.withLock { !cancelled } }
 
         private static func currentWiFiIPv4() -> String? {
-            ReceiverConfiguration.wifiIPv4Address()
+            var ifaddr: UnsafeMutablePointer<ifaddrs>?
+            guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+            defer { freeifaddrs(ifaddr) }
+            var entries: [(interface: String, address: String)] = []
+            var current: UnsafeMutablePointer<ifaddrs>? = first
+            while let ptr = current {
+                defer { current = ptr.pointee.ifa_next }
+                let flags = Int32(ptr.pointee.ifa_flags)
+                guard (flags & IFF_UP) != 0, (flags & IFF_LOOPBACK) == 0,
+                      let addr = ptr.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET),
+                      let namePtr = ptr.pointee.ifa_name else { continue }
+                var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                if getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                    let ip = String(cString: host)
+                    if !ip.hasPrefix("169.254.") && !ip.hasPrefix("0.") && !ip.hasPrefix("127.") {
+                        entries.append((String(cString: namePtr), ip))
+                    }
+                }
+            }
+            if let en0 = entries.first(where: { $0.interface == "en0" }) { return en0.address }
+            let otherEn = entries.filter { $0.interface.hasPrefix("en") }
+            if let lanEn = otherEn.first(where: { $0.address.hasPrefix("192.168.") }) { return lanEn.address }
+            if let anyEn = otherEn.first { return anyEn.address }
+            let excluded = ["pdp_ip", "utun", "ipsec", "ppp", "tun", "tap", "lo", "awdl", "llw", "anpi"]
+            return entries.first { entry in
+                entry.address.hasPrefix("192.168.") && !excluded.contains(where: { entry.interface.hasPrefix($0) })
+            }?.address
         }
 
         func cancel() {

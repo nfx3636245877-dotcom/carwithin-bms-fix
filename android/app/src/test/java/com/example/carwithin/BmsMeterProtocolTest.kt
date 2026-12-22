@@ -101,6 +101,48 @@ class BmsMeterProtocolTest {
         assertArrayEquals(hex("DDA50300FFFD77"), session.request(3900))
     }
 
+    @Test fun jbdMeterWithoutCellsOrAuxResponsesRecoversToBasicPolling() {
+        fun jbdReply(cmd: Int, status: Int, payload: ByteArray = ByteArray(0)): ByteArray {
+            val body = byteArrayOf(status.toByte(), payload.size.toByte()) + payload
+            val sum = body.sumOf { it.toInt() and 0xff }
+            val crc = -sum and 0xffff
+            return byteArrayOf(0xdd.toByte(), cmd.toByte()) + body +
+                byteArrayOf((crc ushr 8).toByte(), (crc and 0xff).toByte(), 0x77)
+        }
+        val basic = hex("DD03001D0618FEE101F201F4002A2C7C00000000000080640304030B8B0B8A0B84F88477")
+        val empty = JbdBmsSession("")
+        assertArrayEquals(hex("DDA50300FFFD77"), empty.request(0))
+        assertEquals(1, empty.append(basic, 100).size)
+        assertArrayEquals(hex("DDA50400FFFC77"), empty.request(1000))
+        assertTrue(empty.append(jbdReply(4, 0), 1100).isEmpty())
+        assertArrayEquals(hex("DDA50300FFFD77"), empty.request(2000))
+        assertEquals(1, empty.append(basic, 2100).size)
+        assertArrayEquals(hex("DDA50400FFFC77"), empty.request(3000))
+        assertTrue(empty.append(jbdReply(4, 0), 3100).isEmpty())
+        assertArrayEquals(hex("DDA50300FFFD77"), empty.request(4000))
+        assertEquals(1, empty.append(basic, 4100).size)
+        assertArrayEquals(hex("DDA50300FFFD77"), empty.request(5000))
+
+        val err = JbdBmsSession("Ab1234")
+        assertArrayEquals(hex("DDA50300FFFD77"), err.request(0))
+        assertEquals(1, err.append(basic, 100).size)
+        assertArrayEquals(hex("DDA50400FFFC77"), err.request(1000))
+        assertTrue(err.append(jbdReply(4, 0x80), 1100).isEmpty())
+        assertNull(err.error)
+        assertArrayEquals(hex("DDA50300FFFD77"), err.request(2000))
+        assertEquals(1, err.append(basic, 2100).size)
+        assertArrayEquals(hex("DDA50400FFFC77"), err.request(3000))
+        assertArrayEquals(hex("DDA50300FFFD77"), err.request(6500))
+        assertNull(err.error)
+
+        val push = JbdBmsSession("")
+        assertArrayEquals(hex("DDA50300FFFD77"), push.request(0))
+        assertEquals(1, push.append(basic, 100).size)
+        assertArrayEquals(hex("DDA50400FFFC77"), push.request(1000))
+        assertEquals(1, push.append(basic, 1100).size)
+        assertArrayEquals(hex("DDA50300FFFD77"), push.request(2000))
+    }
+
     @Test fun shouquPushAndKoveUseDistinctMediaFraming() {
         val shouqu = ByteBuffer.allocate(30).order(ByteOrder.LITTLE_ENDIAN)
         shouqu.putShort(1024).putShort(543).putInt(8, 3).put(29, 1)

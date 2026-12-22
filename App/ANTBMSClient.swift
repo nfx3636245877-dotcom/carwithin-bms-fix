@@ -353,6 +353,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
             central.stopScan();scanTimeout?.cancel();peripheral=target;target.delegate=self
             parser=BMSReadOnlyProtocol(family:family,password:access?.password,mac:access?.mac,
                                        preferredANTFormat: family == .ant ? rememberedANTFormats[id] : nil)
+            parser.onDiagnostic = { [weak self] in self?.onLog?($0) }
             watchdog.beginConnect(background: inBackground)
             connectedAt=now
             update("正在连接 \(selectedName)（\(family.shortName)）…", phase: .connecting);central.connect(target)
@@ -492,6 +493,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
         sendQueue=[];writePending=false;antUsedWithoutResponse=false;if !keepSample { sample=nil };lastValidAt=nil
         parser=BMSReadOnlyProtocol(family:selectedFamily,password:access?.password,mac:access?.mac,
                                    preferredANTFormat: selectedFamily == .ant ? rememberedANTFormats[item.identifier] : nil)
+        parser.onDiagnostic = { [weak self] in self?.onLog?($0) }
         channelAt=ProcessInfo.processInfo.systemUptime
         update("正在订阅 \(selectedFamily.shortName) 候选通道 \(linkIndex+1)/\(links.count)…", phase: .subscribing)
         if next.reader.isNotifying {
@@ -585,8 +587,8 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
                     poll()
                     return
                 }
-                if selectedFamily == .ant, lastValidAt != nil {
-                    failConnection(CWL("蚂蚁 BMS 实时数据中断，正在重连已选设备"), preserveSample: true)
+                if (selectedFamily == .ant || selectedFamily == .jbd), lastValidAt != nil {
+                    failConnection(CWL("\(selectedFamily.shortName) BMS 实时数据中断，正在重连已选设备"), preserveSample: selectedFamily == .ant)
                 } else {
                     nextChannel()
                 }

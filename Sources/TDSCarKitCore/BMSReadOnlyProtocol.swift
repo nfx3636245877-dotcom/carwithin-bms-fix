@@ -6,6 +6,7 @@ import Foundation
 public final class BMSReadOnlyProtocol {
     public let family: BMSFamily
     public internal(set) var error: String?
+    public var onDiagnostic: ((String) -> Void)?
     public private(set) var ant = ANTBMSProtocol()
     private var antProbe: ANTBMSProtocol.Format = .modern
     private var dl: BMSDLSession?
@@ -41,6 +42,21 @@ public final class BMSReadOnlyProtocol {
     var legacyAuthTried = false
     var challenge: UInt8 = 0
     var halted = false
+    var jbdAuxFailures = 0
+    var jbdSkipAuxUntil = -Double.infinity
+    var jbdDiagnosticCount = 0
+
+    func jbdLog(_ message: String) {
+        guard jbdDiagnosticCount < 6 else { return }
+        jbdDiagnosticCount += 1
+        onDiagnostic?(message)
+    }
+
+    func jbdAuxFailed(now: Double) {
+        jbdAuxFailures += 1
+        if jbdAuxFailures >= 2 { jbdSkipAuxUntil = now + 30 }
+        step = 0
+    }
 
     public init(family: BMSFamily, password: String? = nil, mac: String? = nil,
                 preferredANTFormat: ANTBMSProtocol.Format? = nil) {
@@ -110,7 +126,13 @@ public final class BMSReadOnlyProtocol {
         case .daly where dalyVariant == nil: step = (step + 1) % Self.dalyQueries.count
         case .tianpower: step = 0 // Return to live status after an unanswered capacity read.
         case .luxing: step = (step + 1) % 4
-        case .jbd: authFailed(command: command)
+        case .jbd:
+            if command == 3 || command >= 0x15 {
+                authFailed(command: command)
+            } else {
+                jbdLog("JBD 辅助指令 0x\(String(format: "%02X", command)) 读取超时，回到基础读取")
+                jbdAuxFailed(now: now)
+            }
         default: break
         }
     }
@@ -144,7 +166,7 @@ public final class BMSReadOnlyProtocol {
                 let body = [UInt8(command), UInt8(payload.count)] + payload
                 bytes = [0xff, 0xaa] + body + [body.reduce(0, &+)]
             } else {
-                command = step == 0 ? 3 : step % 5 == 4 ? 5 : 4
+                command = (step == 0 || now < jbdSkipAuxUntil) ? 3 : step % 5 == 4 ? 5 : 4
                 // Alternate basic and cells, with occasional model information.
                 let cmd = UInt8(command)
                 bytes = [0xdd, 0xa5, cmd, 0, 0xff, UInt8(truncatingIfNeeded: -command), 0x77]

@@ -16,6 +16,8 @@ internal class JbdBmsSession(private val password: String, mac: String = "") : B
     private var cells = emptyList<Double?>()
     private var cellsAt = -10000L
     private var model: String? = null
+    private var auxFailures = 0
+    private var skipAuxUntil = Long.MIN_VALUE
     var error: String? = null
         private set
 
@@ -28,7 +30,11 @@ internal class JbdBmsSession(private val password: String, mac: String = "") : B
                 if (halted) return null
             }
             if (pending == 3) tryLogin()
-            else if (pending < 0x15) command = 3
+            else if (pending < 0x15) {
+                auxFailures += 1
+                if (auxFailures >= 2) skipAuxUntil = now + 30_000L
+                command = 3
+            }
         }
         pending = command
         sent = now
@@ -78,30 +84,49 @@ internal class JbdBmsSession(private val password: String, mac: String = "") : B
             if (d.u(length - 1) != 0x77 || d.be(length - 3) != (-sum and 65535)) { discard(1); continue }
             val frame = buffer.copyOf(length)
             discard(length)
-            if (d.u(1) != pending && !(pending == 3 && d.u(1) in listOf(0x80, 0x83))) continue
+            val cmd = d.u(1)
+            val unsolicitedBasic = cmd == 3 && d.u(2) == 0 && (pending == 4 || pending == 5)
+            if (cmd != pending && !(pending == 3 && cmd in listOf(0x80, 0x83)) && !unsolicitedBasic) continue
+            val wasPending = pending
             pending = 0
-            if (d.u(2) != 0 || d.u(1) !in 3..5) {
-                if (command == 3) tryLogin() else command = 3
+            if (d.u(2) != 0 || cmd !in 3..5) {
+                if (cmd == 3) tryLogin() else {
+                    auxFailures += 1
+                    if (auxFailures >= 2) skipAuxUntil = now + 30_000L
+                    command = 3
+                }
                 return emptyList()
             }
-            return when (command) {
+            return when (cmd) {
                 3 -> {
-                    command = 4
+                    if (wasPending == 4 || wasPending == 5) {
+                        auxFailures += 1
+                        if (auxFailures >= 2) skipAuxUntil = now + 30_000L
+                        command = 3
+                    } else {
+                        command = if (now >= skipAuxUntil) 4 else 3
+                    }
                     val r = ReadOnlyBms.JBD.decode(frame) ?: return emptyList()
                     listOf(r.copy(cells = cells.takeIf { now - cellsAt < 5000 }.orEmpty(),
                         details = r.details + listOfNotNull(model?.let { "型号" to it }).toMap()))
                 }
                 4 -> {
-                    command = if (model == null) 5 else 3
                     if (d.u(3) in 2..64 && d.u(3) % 2 == 0) {
+                        auxFailures = 0
+                        skipAuxUntil = Long.MIN_VALUE
                         cells = (4 until length - 3 step 2).map { d.be(it).takeIf { raw -> raw in 500..6000 }?.div(1000.0) }
                         cellsAt = now
+                        command = if (model == null) 5 else 3
+                    } else {
+                        auxFailures += 1
+                        if (auxFailures >= 2) skipAuxUntil = now + 30_000L
+                        command = 3
                     }
                     emptyList()
                 }
                 else -> {
                     command = 3
-                    model = d.text(4, d.u(3))
+                    if (d.u(3) > 0) model = d.text(4, d.u(3))
                     emptyList()
                 }
             }

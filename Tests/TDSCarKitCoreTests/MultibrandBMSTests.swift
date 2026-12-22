@@ -124,6 +124,41 @@ final class MultibrandBMSTests: XCTestCase {
         _ = noPassword.nextRequest(now:0)
         XCTAssertEqual(noPassword.nextRequest(now:4),bytes("DDA50300FFFD77"))
     }
+    func testJBDMeterWithoutCellsOrAuxResponsesNeverGetsStuckOffBasicPolling() throws {
+        let basic = bytes("DD03001D0618FEE101F201F4002A2C7C00000000000080640304030B8B0B8A0B84F88477")
+        // 1. Empty cell reply (count = 0) on cmd 4 returns to cmd 3 and backs off after 2 failures.
+        let empty = BMSReadOnlyProtocol(family: .jbd)
+        XCTAssertEqual(empty.nextRequest(now: 0), bytes("DDA50300FFFD77"))
+        XCTAssertEqual(empty.append(basic, now: 0.1).count, 1)
+        XCTAssertEqual(empty.nextRequest(now: 1), bytes("DDA50400FFFC77"))
+        XCTAssertTrue(empty.append(jbdResponse(4, []), now: 1.1).isEmpty)
+        XCTAssertEqual(empty.nextRequest(now: 2), bytes("DDA50300FFFD77"))
+        XCTAssertEqual(empty.append(basic, now: 2.1).count, 1)
+        XCTAssertEqual(empty.nextRequest(now: 3), bytes("DDA50400FFFC77"))
+        XCTAssertTrue(empty.append(jbdResponse(4, []), now: 3.1).isEmpty)
+        XCTAssertEqual(empty.nextRequest(now: 4), bytes("DDA50300FFFD77"))
+        XCTAssertEqual(empty.append(basic, now: 4.1).count, 1)
+        XCTAssertEqual(empty.nextRequest(now: 5), bytes("DDA50300FFFD77"))
+        // 2. Timeout or error status on cmd 4 recovers to cmd 3 without triggering login halt.
+        let err = BMSReadOnlyProtocol(family: .jbd, password: "654321")
+        XCTAssertEqual(err.nextRequest(now: 0), bytes("DDA50300FFFD77"))
+        XCTAssertEqual(err.append(basic, now: 0.1).count, 1)
+        XCTAssertEqual(err.nextRequest(now: 1), bytes("DDA50400FFFC77"))
+        XCTAssertTrue(err.append(Data([0xdd, 0x04, 0x80, 0x00, 0xff, 0x80, 0x77]), now: 1.1).isEmpty)
+        XCTAssertFalse(err.halted)
+        XCTAssertEqual(err.nextRequest(now: 2), bytes("DDA50300FFFD77"))
+        XCTAssertEqual(err.append(basic, now: 2.1).count, 1)
+        XCTAssertEqual(err.nextRequest(now: 3), bytes("DDA50400FFFC77"))
+        XCTAssertEqual(err.nextRequest(now: 6.5), bytes("DDA50300FFFD77"))
+        XCTAssertFalse(err.halted)
+        // 3. Unsolicited basic 0x03 frame while waiting for cmd 4 is accepted immediately.
+        let push = BMSReadOnlyProtocol(family: .jbd)
+        XCTAssertEqual(push.nextRequest(now: 0), bytes("DDA50300FFFD77"))
+        XCTAssertEqual(push.append(basic, now: 0.1).count, 1)
+        XCTAssertEqual(push.nextRequest(now: 1), bytes("DDA50400FFFC77"))
+        XCTAssertEqual(push.append(basic, now: 1.1).count, 1)
+        XCTAssertEqual(push.nextRequest(now: 2), bytes("DDA50300FFFD77"))
+    }
     func testJK02Captured24And32CellLayoutsAndFragmentation() throws {
         for key in ["JK02_24S","JK02_32S","JK02_32S_v15"] {
             let p=BMSReadOnlyProtocol(family:.jikong);_ = p.nextRequest(now:0)

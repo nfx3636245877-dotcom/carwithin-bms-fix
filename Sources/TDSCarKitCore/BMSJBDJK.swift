@@ -33,17 +33,31 @@ extension BMSReadOnlyProtocol {
         let frame = Array(buffer.prefix(total))
         let sum = frame[2..<(4+count)].reduce(UInt16(0)) { $0 &+ UInt16($1) }
         guard frame.last == 0x77, UInt16(BMSBytes(frame).be16(total-3)) == 0 &- sum else {
+            let hex = frame.prefix(24).map { String(format: "%02X", $0) }.joined()
+            jbdLog("JBD 应答校验失败 len=\(frame.count) hex=\(hex)")
             buffer.removeFirst(); error = "JBD 应答校验失败"; return []
         }
         buffer.removeFirst(total)
         let command = Int(frame[1])
-        guard pending == command || frame[1] == 0x80 || frame[1] == 0x83 else { return [] }
+        let unsolicitedBasic = command == 3 && frame[2] == 0 && !(1...4).contains(authStage)
+            && (pending == nil || pending == 4 || pending == 5)
+        guard pending == command || frame[1] == 0x80 || frame[1] == 0x83 || unsolicitedBasic else { return [] }
+        let wasPending = pending
         complete(now: now)
-        guard frame[2] == 0, (3...5).contains(command) else { authFailed(command: 3); return [] }
+        guard frame[2] == 0, (3...5).contains(command) else {
+            let hex = frame.prefix(16).map { String(format: "%02X", $0) }.joined()
+            jbdLog("JBD 应答状态异常 cmd=0x\(String(format: "%02X", command)) status=0x\(String(format: "%02X", frame[2])) hex=\(hex)")
+            if command == 3 { authFailed(command: 3) }
+            else { jbdAuxFailed(now: now) }
+            return []
+        }
         let d = BMSBytes(Array(frame[4..<(4+count)]))
         if command == 3 {
             guard count >= 23, (1...32).contains(d.u8(21)), d.u8(22) <= 16, count >= 23 + d.u8(22)*2,
-                  d.be16(0) > 0, d.be16(0) <= 65000, d.u8(19) <= 100 else { return [] }
+                  d.be16(0) > 0, d.be16(0) <= 65000, d.u8(19) <= 100 else {
+                if wasPending == 4 || wasPending == 5 { jbdAuxFailed(now: now) }
+                return []
+            }
             let scale = d.u8(20) & 0x80 != 0 ? 0.1 : 0.01
             values.voltage = Double(d.be16(0))/100
             values.current = -Double(d.bi16(2))*scale
@@ -65,17 +79,32 @@ extension BMSReadOnlyProtocol {
             if (1...12).contains(date>>5&15), (1...31).contains(date&31) {
                 values.details["生产日期"] = String(format:"%04d-%02d-%02d",2000+(date>>9),date>>5&15,date&31)
             }
-            mainAt = now; step = 1; authStage = 5
+            mainAt = now; authStage = 5
+            if wasPending == 4 || wasPending == 5 {
+                jbdLog("JBD 辅助指令 0x\(String(format: "%02X", wasPending!)) 期间收到基础帧 0x03，优先读取基础数据")
+                jbdAuxFailed(now: now)
+            } else {
+                step = now >= jbdSkipAuxUntil ? 1 : 0
+            }
             return [values.reading(.jbd)]
         } else if command == 4 {
-            guard count > 0, count <= 64, count % 2 == 0 else { return [] }
+            guard count > 0, count <= 64, count % 2 == 0 else {
+                jbdLog("JBD 单体帧为空或长度异常 count=\(count)，回到基础读取")
+                jbdAuxFailed(now: now)
+                return []
+            }
+            jbdAuxFailures = 0
+            jbdSkipAuxUntil = -Double.infinity
             values.cells = stride(from:0,to:count,by:2).map { i in
                 let value = d.be16(i); return (500...6000).contains(value) ? Double(value)/1000 : nil
             }
             auxiliaryAt = now
             // Never refresh the main reading's freshness from cell-only traffic.
-            step = step == 1 ? 4 : 0
-        } else { values.details["型号"] = d.text(0,count); step = 0 }
+            step = step == 1 && values.details["型号"] == nil ? 4 : 0
+        } else {
+            if count > 0 { values.details["型号"] = d.text(0,count) }
+            step = 0
+        }
         return []
     }
 

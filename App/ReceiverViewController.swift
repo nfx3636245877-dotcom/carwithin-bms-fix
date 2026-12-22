@@ -675,7 +675,6 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var updateSheetAutomatic = false
     private static let projectURL = URL(string: "https://github.com/nfx3636245877-dotcom/carwithin-bms-fix")!
     private static let releasesURL = projectURL.appendingPathComponent("releases")
-    private static let authorURL = URL(string: "https://v.douyin.com/x64M2NbYj0A/")!
     private var lines: [String] = []
     private let logClock: DateFormatter = {
         let formatter = DateFormatter()
@@ -903,8 +902,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 "tailing": { [unowned self] in self.headUnitOutput.selectedSegmentIndex = HeadUnitOutput.tailing.menuIndex; self.refreshVideoOutputSummary(); return self.headUnitPage() },
                 "web": headUnitPage, "log": logPage, "lab": diagnosticsPage, "about": aboutPage,
                 "usage": usagePage, "updates": aboutPage, "https": httpsSettingsPage,
-                "thanks": { ContributionsViewController() }, "support": { DeveloperSupportViewController(openAlipayOnEntry: false) }, "support-auto": { DeveloperSupportViewController() },
-                "support-info": { SupportInformationViewController() }]
+                "thanks": { ContributionsViewController() }, "support": { DeveloperSupportViewController() }]
             if arguments.indices.contains(index + 1), let make = pages[arguments[index + 1]] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                     self?.settingsNavigation?.pushViewController(make(), animated: false)
@@ -4590,7 +4588,7 @@ extension ReceiverViewController {
                         AuthorDouyinViewController()
                     },
                     .page(CWL("请我喝杯咖啡"), icon: ("cup.and.saucer.fill", .systemOrange)) {
-                        DeveloperSupportViewController(openAlipayOnEntry: false)
+                        DeveloperSupportViewController()
                     },
                     .page(CWL("诊断与实验"), icon: ("stethoscope", .systemTeal)) { [unowned self] in self.diagnosticsPage() },
                     .externalLink(CWL("反馈与建议"), icon: ("bubble.left.and.bubble.right.fill", .systemBlue)) {

@@ -515,13 +515,20 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             switch self {
             case .cfmoto700MT: return .cfmoto700MT
             case .cfmoto800MT: return .cfmoto800MT
+            case .cfmoto800MTX: return .cfmoto800MTX
+            case .cfmoto450MT: return .cfmoto450MT
+            case .cfmoto450NK: return .cfmoto450NK
+            case .cfmoto675NK: return .cfmoto675NK
+            case .cfmoto800NKAdvanced: return .cfmoto800NKAdvanced
             case .cfmoto675SRR: return .cfmoto675SRR
             case .benelli552X2024: return .benelli552X2024
             case .benelli552X2024Test2: return .benelli552X2024Test2
             case .benelli552X2025: return .benelli552X2025
             case .benelli552X2026: return .benelli552X2026
             case .benelliTRK: return .benelliTRK
+            case .vogeDS625X: return .vogeDS625X
             case .vogeDS800X: return .vogeDS800X
+            case .voge250RR: return .voge250RR
             case .zontes150D: return .zontes150D
             case .zontes368E: return .zontes368E
             case .zontes368G: return .zontes368G
@@ -542,6 +549,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             case .ns150gx25: return .ns150gx25
             case .wuyangNWG150, .nwt150Compatible: return .wuyangNWG150
             case .wuyangNWZ150: return .wuyangNWZ150
+            case .nwt150Pro2025: return .nwt150Pro2025
+            case .wuyangNWF150: return .wuyangNWF150
+            case .storr500: return .storr500
             case .zongshenRT150E: return .zongshenRT150E
             case .kove650: return .kove650
             case .qjSaisai600RS: return .qjSaisai600RS
@@ -2875,7 +2885,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 }
                 if lastHint != hint {
                     self.statusLabel.text = hint
-                    self.log(hint)
+                    if address == nil {
+                        let ips = ReceiverConfiguration.localIPv4Addresses(includeLinkLocal: true)
+                        self.log(ips.isEmpty ? hint + "（当前无非回环 IPv4）" : hint + "（接口 IPv4：\(ips.joined(separator: ", "))）")
+                    } else {
+                        self.log(hint)
+                    }
                     lastHint = hint
                 }
             }
@@ -3677,14 +3692,14 @@ extension ReceiverViewController {
             (CWL("九号"), [.ninebot43, .ninebot, .ninebotSeven]),
             (CWL("台铃"), [.tailing, .tailingSeven]),
             (CWL("极核"), [.zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3, .zeehoAE8]),
-            (CWL("春风"), [.cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto675SRR, .cfmoto500SR]),
+            (CWL("春风"), [.cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto800MTX, .cfmoto450MT, .cfmoto450NK, .cfmoto675NK, .cfmoto800NKAdvanced, .cfmoto675SRR, .cfmoto500SR]),
             (CWL("首驱"), [.shouqu, .shouqu5, .shouqu5JPEG, .shouqu62]),
             (CWL("本田"), [.ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .wuyangNWZ150, .nwt150Pro2025, .nwt150Compatible, .wuyangNWF150]),
             (CWL("高金"), [.storr500]),
             (CWL("赛科龙"), [.zongshenRT150E]),
             (CWL("豪爵"), [.ufr150vvl]),
             (CWL("张雪"), [.zxmoto820r, .zxmoto25, .zxmoto26]),
-            (CWL("贝纳利"), [.benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .benelliTRK]), (CWL("无极"), [.vogeDS800X, .vogeSR150C]),
+            (CWL("贝纳利"), [.benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .benelliTRK]), (CWL("无极"), [.vogeDS625X, .vogeDS800X, .vogeSR150C, .voge250RR]),
             (CWL("升仕"), [.zontes150D, .zontes368E, .zontes368G, .zontes703RR]),
             (CWL("钱江"), [.qjSRT550, .qjSaisai450, .qjSaisai600RS]),
             (CWL("凯越"), [.kove625X, .kove650, .kove450Rally, .kove450R, .kove450RR, .kove450RRManIsland2, .kove450RRHighPerf, .kove800X, .kove800XEasyConn, .kove800XTravel24, .kove800XHard]),

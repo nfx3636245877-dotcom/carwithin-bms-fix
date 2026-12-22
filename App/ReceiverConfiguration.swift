@@ -131,15 +131,28 @@ struct ReceiverConfiguration {
                 min(maxHeight, max(320, Int(height / 2) * 2)))
     }
 
-    static func wifiIPv4Address() -> String? {
-        localIPv4Addresses(interface: "en0").first
+    static func wifiIPv4Entry() -> (interface: String, address: String)? {
+        let entries = localIPv4Entries()
+        if let en0 = entries.first(where: { $0.interface == "en0" }) { return en0 }
+        let nonZeroEn = entries.filter { $0.interface.hasPrefix("en") }
+        if let lanEn = nonZeroEn.first(where: { $0.address.hasPrefix("192.168.") }) { return lanEn }
+        if let anyEn = nonZeroEn.first { return anyEn }
+        let excluded = ["pdp_ip", "utun", "ipsec", "ppp", "tun", "tap", "lo", "awdl", "llw", "anpi"]
+        return entries.first { entry in
+            entry.address.hasPrefix("192.168.") &&
+                !excluded.contains(where: { entry.interface.hasPrefix($0) })
+        }
     }
 
-    static func localIPv4Addresses(interface: String? = nil, includeLinkLocal: Bool = false) -> [String] {
+    static func wifiIPv4Address() -> String? {
+        wifiIPv4Entry()?.address
+    }
+
+    static func localIPv4Entries(interface: String? = nil, includeLinkLocal: Bool = false) -> [(interface: String, address: String)] {
         var first: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&first) == 0 else { return [] }
         defer { freeifaddrs(first) }
-        var result: [String] = []
+        var result: [(interface: String, address: String)] = []
         var current = first
         while let entry = current {
             defer { current = entry.pointee.ifa_next }
@@ -151,12 +164,18 @@ struct ReceiverConfiguration {
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             if getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
                 let value = String(cString: host)
-                if interface != nil && ((!includeLinkLocal && value.hasPrefix("169.254.")) || value.hasPrefix("0.")) { continue }
-                if name == "en0" { result.insert(value, at: 0) }
-                else { result.append(value) }
+                if (!includeLinkLocal && value.hasPrefix("169.254.")) || value.hasPrefix("0.") || value.hasPrefix("127.") {
+                    if interface != nil || !includeLinkLocal { continue }
+                }
+                if name == "en0" { result.insert((name, value), at: 0) }
+                else { result.append((name, value)) }
             }
         }
         return result
+    }
+
+    static func localIPv4Addresses(interface: String? = nil, includeLinkLocal: Bool = false) -> [String] {
+        localIPv4Entries(interface: interface, includeLinkLocal: includeLinkLocal).map(\.address)
     }
 
     static func persistentDeviceID() -> String {

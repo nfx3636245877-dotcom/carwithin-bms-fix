@@ -96,7 +96,8 @@ jobs:
 
           > 原仓库地址：https://github.com/xmz28/CarWithin · https://github.com/zyfzsi/NinebotDash
 
-          ### 本版亮点（`v1.0.2-bms-fix` · Build 42）
+          ### 本版亮点（`v1.0.2-bms-fix` · Build 43）
+          - **修复部分 iOS 16 / 越狱机型 Wi-Fi IPv4 不在 `en0` 导致一直提示等待地址的问题**：`wifiIPv4Address()` 优先使用 `en0`，若为空则自动回退到其他 `en*` 接口或非蜂窝/非 VPN 的 `192.168.x.x` 接口（跳过 `pdp_ip`/`utun`/`ipsec`/`awdl`/`llw`/`lo`/`anpi`），并在诊断日志中输出 `接口名=IPv4`。同步应用于极核仪表重连地址检测。
           - **修复 iOS 车型菜单空白与缺失（含五羊本田 NWF150 / NWT150 Pro）**：补全 `HeadUnitOutput.motorcycleProfile` 中遗漏的 10 个车型映射（`wuyangNWF150`、`nwt150Pro2025`、`storr500`、`vogeDS625X`、`voge250RR`、`cfmoto800MTX`、`cfmoto450MT`、`cfmoto450NK`、`cfmoto675NK`、`cfmoto800NKAdvanced`），并补齐春风与无极品牌菜单分组；等待 Wi-Fi 时同步记录非回环 IPv4 诊断信息。
           - **清理上游个人收款/联系残留**：移除旧支付宝收款码、旧支付宝链接、旧抖音短链、上游联系邮箱及外部赞赏名单；赞赏与关注仅保留 NFX 本人微信赞赏码与抖音（`56543000156`），开源致谢保留 GPL-3.0 项目署名。
           - **修复嘉佰达（JBD）计量模块（如 `NQZNBlue4008`）约 12 秒周期性断连/重连**：

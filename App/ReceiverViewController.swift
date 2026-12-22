@@ -2587,6 +2587,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 waitForLocalNetwork(waitingForVehicle: waitingForVehicle)
                 return
             }
+            if outputMode.usesInstrumentWiFi, let entry = ReceiverConfiguration.wifiIPv4Entry(), entry.interface != "en0" {
+                log("本机 Wi-Fi 使用非 en0 接口：\(entry.interface)=\(entry.address)")
+            }
             let settlesBrowserNetwork = usesBrowserWiFiStability
             if settlesBrowserNetwork, stableBrowserAddress(address) == nil {
                 waitForLocalNetwork(waitingForVehicle: false)
@@ -2886,8 +2889,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 if lastHint != hint {
                     self.statusLabel.text = hint
                     if address == nil {
-                        let ips = ReceiverConfiguration.localIPv4Addresses(includeLinkLocal: true)
-                        self.log(ips.isEmpty ? hint + "（当前无非回环 IPv4）" : hint + "（接口 IPv4：\(ips.joined(separator: ", "))）")
+                        let entries = ReceiverConfiguration.localIPv4Entries(includeLinkLocal: true)
+                            .map { "\($0.interface)=\($0.address)" }
+                        self.log(entries.isEmpty ? hint + "（当前无非回环 IPv4）" : hint + "（接口 IPv4：\(entries.joined(separator: ", "))）")
                     } else {
                         self.log(hint)
                     }

@@ -44,15 +44,27 @@ public final class BMSReadOnlyProtocol {
     var halted = false
     var jbdAuxFailures = 0
     var jbdSkipAuxUntil = -Double.infinity
-    var jbdDiagnosticCount = 0
+    var jbdModelChecked = false
+    var jbdErrorDiagnosticCount = 0
+    var jbdFallbackDiagnosticCount = 0
 
-    func jbdLog(_ message: String) {
-        guard jbdDiagnosticCount < 6 else { return }
-        jbdDiagnosticCount += 1
+    func jbdLog(_ message: String, isError: Bool = false) {
+        if isError {
+            guard jbdErrorDiagnosticCount < 6 else { return }
+            jbdErrorDiagnosticCount += 1
+        } else {
+            guard jbdFallbackDiagnosticCount < 4 else { return }
+            jbdFallbackDiagnosticCount += 1
+        }
         onDiagnostic?(message)
     }
 
-    func jbdAuxFailed(now: Double) {
+    func jbdAuxFailed(command: Int = 4, now: Double) {
+        if command == 5 {
+            jbdModelChecked = true
+            step = 0
+            return
+        }
         jbdAuxFailures += 1
         if jbdAuxFailures >= 2 { jbdSkipAuxUntil = now + 30 }
         step = 0
@@ -131,12 +143,13 @@ public final class BMSReadOnlyProtocol {
                 authFailed(command: command)
             } else {
                 jbdLog("JBD 辅助指令 0x\(String(format: "%02X", command)) 读取超时，回到基础读取")
-                jbdAuxFailed(now: now)
+                jbdAuxFailed(command: command, now: now)
             }
         default: break
         }
     }
     func authFailed(command: Int) {
+        if command == 3 && authStage == 5 { return }
         if command == 3, !authTried, accessPassword != nil { authTried = true; authStage = 1 }
         else if accessMAC != nil, !legacyAuthTried, authTried {
             legacyAuthTried = true; authStage = 2
@@ -166,7 +179,7 @@ public final class BMSReadOnlyProtocol {
                 let body = [UInt8(command), UInt8(payload.count)] + payload
                 bytes = [0xff, 0xaa] + body + [body.reduce(0, &+)]
             } else {
-                command = (step == 0 || now < jbdSkipAuxUntil) ? 3 : step % 5 == 4 ? 5 : 4
+                command = (step == 0 || now < jbdSkipAuxUntil) ? 3 : (step % 5 == 4 && !jbdModelChecked) ? 5 : 4
                 // Alternate basic and cells, with occasional model information.
                 let cmd = UInt8(command)
                 bytes = [0xdd, 0xa5, cmd, 0, 0xff, UInt8(truncatingIfNeeded: -command), 0x77]
@@ -199,7 +212,11 @@ public final class BMSReadOnlyProtocol {
         }
         guard Self.permits(Data(bytes), family: family) else { halted = true; error = "只读命令校验失败"; return nil }
         pending = command; sentAt = now; nextAt = now + (family == .ant ? 1 : 0.3)
-        buffer.removeAll(keepingCapacity: true)
+        let keepJbdFragment = family == .jbd && !(1...4).contains(authStage)
+            && buffer.first == 0xdd && buffer.count < 262 && now - lastFragment < 0.8
+        if !keepJbdFragment {
+            buffer.removeAll(keepingCapacity: true)
+        }
         return Data(bytes)
     }
     /// Session-aware validation is mandatory for DL encrypted requests.

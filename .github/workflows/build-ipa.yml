@@ -92,22 +92,17 @@ jobs:
           TAG="v${APP_VER}-bms-fix"
           TITLE="NFX car ${TAG}（同步 CarWithin 1.2.2 + NinebotDash 1.7.2 + 嘉佰达计量模块/蚂蚁 BMS 修复）"
           cat <<'EOF' > /tmp/release-notes.md
-          基于原作者 @xmz28 开源项目 [xmz28/CarWithin](https://github.com/xmz28/CarWithin)（GPL-3.0-or-later），并完整集成原作者 @Fancy 开源项目 [zyfzsi/NinebotDash](https://github.com/zyfzsi/NinebotDash) `v1.7.1`（GPL-3.0-only，保留完整 NOTICE 声明）的主题引擎、高清素材与 **主题市场热加载引擎**。
+          基于原作者 @xmz28 开源项目 [xmz28/CarWithin](https://github.com/xmz28/CarWithin)（GPL-3.0-or-later），并集成原作者 @Fancy 开源项目 [zyfzsi/NinebotDash](https://github.com/zyfzsi/NinebotDash) `v1.7.2`（GPL-3.0-only，保留完整 NOTICE 声明）的主题引擎、高清素材与 **主题市场热加载引擎**。
 
           > 原仓库地址：https://github.com/xmz28/CarWithin · https://github.com/zyfzsi/NinebotDash
 
-          ### 本版亮点（`v1.0.2-bms-fix`）
-          - 修复 **嘉佰达（JBD）计量模块（如 `NQZNBlue4008`）约 12 秒周期性断连/重连**：当 `0x04` 单体帧为空、异常、超时，或模块在辅助请求期间持续推送 `0x03` 基础帧时，不再卡死在辅助轮询步骤；连续失败 2 次自动跳过辅助帧 30 秒，仅持续读取基础实时数据并记录前 24 字节校验诊断日志。
-          - 同步上游 **CarWithin iOS v1.2.2 / Android v1.2.1** 与 **NinebotDash v1.7.2**，保留全部 **NFX car** 定制项、毛玻璃 UI、蚂蚁 BMS 快速重连及蓝牙近车唤醒。
-          - 融合上游 **CarWithin iOS v1.2.0**：新增**副屏纯地图**、BMS 竖版 & 九号右下角布局、达锂/天邦达只读 BMS、陆行重连优化、九号传输与 AE6 Pro 内存优化、NS125LA 恢复投屏页、iOS 16 对时修复
-          1. **完整移植 NinebotDash `v1.7.0` 全 31 套官方 + 社区主题（CarPlay ↔ 自定义仪表随时秒切不断连）**：
-             - 包含 **自由高达 · X10A**、**流萤**、**极光弦澜**、**脉冲档域**、**大鱼**、**哈基米**、**六星**、**明日香**、**赛博竞速**、**虚拟座舱**、**曲速隧道** 等全部 16 套官方主题 + 15 套社区主题及全部内置高清贴图与字体；
-             - 首页卡片内置 **实时动态预览图** + **「模拟骑行」开关** + **单主题自定义相册壁纸**；
-             - 实时同步手机 GPS 车速 / 里程 / 极速 / G 值，并自动联动 CarWithin 已连蓝牙 BMS（蚂蚁 ANT / 电岭等全系）的电量、电压与实时功率。
-          2. **完整保留全部 CarWithin 增强特性**：
-             - 上游 `v1.1.0`/`v1.1.1` 启动握手加速与音源自由切换；
-             - 零耗电蓝牙近车自动唤醒与离车自动停止；
-             - 极核 AE8 `1280×672` 满屏、骑行中断线自愈、ANT BMS 30 秒超时修复。
+          ### 本版亮点（`v1.0.2-bms-fix` · Build 40）
+          - **修复嘉佰达（JBD）计量模块（如 `NQZNBlue4008`）约 12 秒周期性断连/重连**：
+            - 当 `0x04` 单体帧为空、异常、超时，或模块在辅助请求期间主动推送 `0x03` 基础帧时，不再卡死在辅助轮询步骤；连续失败 2 次自动跳过辅助帧 30 秒，仅持续读取基础实时数据。
+            - 隔离 `0x05`（型号）不支持情况，避免反复轮询或连带影响 `0x04` 单体电压读取。
+            - 已收到有效读数（`authStage == 5`）后遇偶发 `0x03` 超时不再误触发登录或停连；正确处理 `0x80`/`0x83` 错误帧（登录期间不被干扰）；跨 `nextRequest` 保留分包推送中的 `0x03` 半帧。
+            - 拆分诊断日志额度（校验失败 `hex=` 与回退提示互不挤占），方便真机排查异常帧。
+          - **同步上游 CarWithin iOS v1.2.2 / Android v1.2.1 与 NinebotDash v1.7.2**，保留全部 **NFX car** 定制项、毛玻璃 UI、31+ 官方与社区主题、蚂蚁 BMS 快速重连及蓝牙近车唤醒。
 
           ### 安装方式
           - 下载下方 `.ipa` 文件，用 `iloader` / `SideStore` / `Sideloadly` / 全能签 / 巨魔等工具自行签名安装（支持 iOS 16.0+）。

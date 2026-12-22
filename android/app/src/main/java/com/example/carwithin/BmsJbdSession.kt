@@ -16,10 +16,23 @@ internal class JbdBmsSession(private val password: String, mac: String = "") : B
     private var cells = emptyList<Double?>()
     private var cellsAt = -10000L
     private var model: String? = null
+    private var modelChecked = false
     private var auxFailures = 0
     private var skipAuxUntil = Long.MIN_VALUE
+    private var lastFragment = -10_000L
     var error: String? = null
         private set
+
+    private fun auxFailed(cmd: Int, now: Long) {
+        if (cmd == 5) {
+            modelChecked = true
+            command = 3
+            return
+        }
+        auxFailures += 1
+        if (auxFailures >= 2) skipAuxUntil = now + 30_000L
+        command = 3
+    }
 
     override fun request(now: Long): ByteArray? {
         if (halted) return null
@@ -30,15 +43,14 @@ internal class JbdBmsSession(private val password: String, mac: String = "") : B
                 if (halted) return null
             }
             if (pending == 3) tryLogin()
-            else if (pending < 0x15) {
-                auxFailures += 1
-                if (auxFailures >= 2) skipAuxUntil = now + 30_000L
-                command = 3
-            }
+            else if (pending < 0x15) auxFailed(pending, now)
         }
         pending = command
         sent = now
-        buffer = ByteArray(0)
+        val keepFragment = command < 0x15 && buffer.isNotEmpty() &&
+            (buffer[0].toInt() and 255) == 0xdd && buffer.size < 262 &&
+            lastFragment >= 0 && now - lastFragment < 800L
+        if (!keepFragment) buffer = ByteArray(0)
         if (command >= 0x15) {
             val pass = password.toByteArray(Charsets.US_ASCII)
             val payload = when (command) {
@@ -56,7 +68,9 @@ internal class JbdBmsSession(private val password: String, mac: String = "") : B
     }
 
     override fun append(bytes: ByteArray, now: Long): List<BmsReading> {
-        if (pending == 0 || now - sent >= 3000) return emptyList()
+        val inAuth = pending >= 0x15
+        if (inAuth && now - sent >= 3000) return emptyList()
+        if (bytes.isNotEmpty()) lastFragment = now
         buffer = (buffer + bytes).takeLast(520).toByteArray()
         while (buffer.size >= 4) {
             val d = BmsBytes(buffer)
@@ -85,25 +99,21 @@ internal class JbdBmsSession(private val password: String, mac: String = "") : B
             val frame = buffer.copyOf(length)
             discard(length)
             val cmd = d.u(1)
-            val unsolicitedBasic = cmd == 3 && d.u(2) == 0 && (pending == 4 || pending == 5)
-            if (cmd != pending && !(pending == 3 && cmd in listOf(0x80, 0x83)) && !unsolicitedBasic) continue
+            val errorResponse = cmd in listOf(0x80, 0x83) && !inAuth && (pending == 3 || pending == 4 || pending == 5)
+            val unsolicitedBasic = cmd == 3 && d.u(2) == 0 && !inAuth && (pending == 0 || pending == 4 || pending == 5)
+            if (cmd != pending && !errorResponse && !unsolicitedBasic) continue
             val wasPending = pending
             pending = 0
             if (d.u(2) != 0 || cmd !in 3..5) {
-                if (cmd == 3) tryLogin() else {
-                    auxFailures += 1
-                    if (auxFailures >= 2) skipAuxUntil = now + 30_000L
-                    command = 3
-                }
+                if (cmd == 3 || (wasPending == 3 && cmd in listOf(0x80, 0x83))) tryLogin()
+                else auxFailed(if (wasPending != 0) wasPending else cmd, now)
                 return emptyList()
             }
             return when (cmd) {
                 3 -> {
                     if (wasPending == 4 || wasPending == 5) {
-                        auxFailures += 1
-                        if (auxFailures >= 2) skipAuxUntil = now + 30_000L
-                        command = 3
-                    } else {
+                        auxFailed(wasPending, now)
+                    } else if (wasPending != 0) {
                         command = if (now >= skipAuxUntil) 4 else 3
                     }
                     val r = ReadOnlyBms.JBD.decode(frame) ?: return emptyList()
@@ -116,15 +126,14 @@ internal class JbdBmsSession(private val password: String, mac: String = "") : B
                         skipAuxUntil = Long.MIN_VALUE
                         cells = (4 until length - 3 step 2).map { d.be(it).takeIf { raw -> raw in 500..6000 }?.div(1000.0) }
                         cellsAt = now
-                        command = if (model == null) 5 else 3
+                        command = if (!modelChecked && model == null) 5 else 3
                     } else {
-                        auxFailures += 1
-                        if (auxFailures >= 2) skipAuxUntil = now + 30_000L
-                        command = 3
+                        auxFailed(4, now)
                     }
                     emptyList()
                 }
                 else -> {
+                    modelChecked = true
                     command = 3
                     if (d.u(3) > 0) model = d.text(4, d.u(3))
                     emptyList()

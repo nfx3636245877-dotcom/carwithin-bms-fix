@@ -143,6 +143,58 @@ class BmsMeterProtocolTest {
         assertArrayEquals(hex("DDA50300FFFD77"), push.request(2000))
     }
 
+    @Test fun jbdEdgeCasesModelIsolationIdlePushErrorAndSplitFrame() {
+        fun jbdReply(cmd: Int, status: Int, payload: ByteArray = ByteArray(0)): ByteArray {
+            val body = byteArrayOf(status.toByte(), payload.size.toByte()) + payload
+            val sum = body.sumOf { it.toInt() and 0xff }
+            val crc = -sum and 0xffff
+            return byteArrayOf(0xdd.toByte(), cmd.toByte()) + body +
+                byteArrayOf((crc ushr 8).toByte(), (crc and 0xff).toByte(), 0x77)
+        }
+        val basic = hex("DD03001D0618FEE101F201F4002A2C7C00000000000080640304030B8B0B8A0B84F88477")
+        val cells = jbdReply(4, 0, byteArrayOf(0x0c, 0x77, 0x0c, 0x78))
+
+        // 1. Empty cmd 5 marks model checked without disabling cmd 4 cell polling.
+        val model = JbdBmsSession("")
+        assertArrayEquals(hex("DDA50300FFFD77"), model.request(0))
+        assertEquals(1, model.append(basic, 100).size)
+        assertArrayEquals(hex("DDA50400FFFC77"), model.request(1000))
+        assertTrue(model.append(cells, 1100).isEmpty())
+        assertArrayEquals(hex("DDA50500FFFB77"), model.request(2000))
+        assertTrue(model.append(jbdReply(5, 0), 2100).isEmpty())
+        assertArrayEquals(hex("DDA50300FFFD77"), model.request(3000))
+        assertEquals(listOf(3.191, 3.192), model.append(basic, 3100).single().cells)
+        assertArrayEquals(hex("DDA50400FFFC77"), model.request(4000))
+        assertTrue(model.append(cells, 4100).isEmpty())
+        assertArrayEquals(hex("DDA50300FFFD77"), model.request(5000))
+
+        // 2. Unsolicited 0x03 while pending == 0 is accepted and keeps queued cmd 5 intact.
+        val idle = JbdBmsSession("")
+        assertArrayEquals(hex("DDA50300FFFD77"), idle.request(0))
+        assertEquals(1, idle.append(basic, 100).size)
+        assertArrayEquals(hex("DDA50400FFFC77"), idle.request(1000))
+        assertTrue(idle.append(cells, 1100).isEmpty())
+        assertEquals(1, idle.append(basic, 1200).size)
+        assertArrayEquals(hex("DDA50500FFFB77"), idle.request(2000))
+
+        // 3. 0x80 error while pending == 4 backs off to cmd 3 immediately.
+        val err = JbdBmsSession("Ab1234")
+        assertArrayEquals(hex("DDA50300FFFD77"), err.request(0))
+        assertEquals(1, err.append(basic, 100).size)
+        assertArrayEquals(hex("DDA50400FFFC77"), err.request(1000))
+        assertTrue(err.append(jbdReply(0x80, 0x80), 1100).isEmpty())
+        assertNull(err.error)
+        assertArrayEquals(hex("DDA50300FFFD77"), err.request(2000))
+
+        // 4. Split unsolicited 0x03 survives request() for cmd 4 within 800 ms.
+        val split = JbdBmsSession("")
+        assertArrayEquals(hex("DDA50300FFFD77"), split.request(0))
+        assertEquals(1, split.append(basic, 100).size)
+        assertTrue(split.append(basic.copyOfRange(0, 20), 900).isEmpty())
+        assertArrayEquals(hex("DDA50400FFFC77"), split.request(1000))
+        assertEquals(1, split.append(basic.copyOfRange(20, basic.size), 1100).size)
+    }
+
     @Test fun shouquPushAndKoveUseDistinctMediaFraming() {
         val shouqu = ByteBuffer.allocate(30).order(ByteOrder.LITTLE_ENDIAN)
         shouqu.putShort(1024).putShort(543).putInt(8, 3).put(29, 1)

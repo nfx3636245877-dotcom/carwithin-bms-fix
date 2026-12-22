@@ -159,6 +159,66 @@ final class MultibrandBMSTests: XCTestCase {
         XCTAssertEqual(push.append(basic, now: 1.1).count, 1)
         XCTAssertEqual(push.nextRequest(now: 2), bytes("DDA50300FFFD77"))
     }
+    func testJBDEdgeCasesModelIsolationAuthGuardErrorFramesAndSplitPush() throws {
+        let basic = bytes("DD03001D0618FEE101F201F4002A2C7C00000000000080640304030B8B0B8A0B84F88477")
+        // 1. Unsupported cmd 5 (empty / error / timeout) stops repeating cmd 5 without pausing cmd 4 cells.
+        let model = BMSReadOnlyProtocol(family: .jbd)
+        XCTAssertEqual(model.nextRequest(now: 0), bytes("DDA50300FFFD77"))
+        XCTAssertEqual(model.append(basic, now: 0.1).count, 1)
+        XCTAssertEqual(model.nextRequest(now: 1), bytes("DDA50400FFFC77"))
+        XCTAssertTrue(model.append(jbdResponse(4, [0x0c, 0x77, 0x0c, 0x78]), now: 1.1).isEmpty)
+        XCTAssertEqual(model.nextRequest(now: 2), bytes("DDA50500FFFB77"))
+        XCTAssertTrue(model.append(jbdResponse(5, []), now: 2.1).isEmpty)
+        XCTAssertEqual(model.nextRequest(now: 3), bytes("DDA50300FFFD77"))
+        let readAfter = try XCTUnwrap(model.append(basic, now: 3.1).last)
+        XCTAssertEqual(readAfter.cells.compactMap { $0 }, [3.191, 3.192])
+        XCTAssertEqual(model.nextRequest(now: 4), bytes("DDA50400FFFC77"))
+        XCTAssertTrue(model.append(jbdResponse(4, [0x0c, 0x77, 0x0c, 0x78]), now: 4.1).isEmpty)
+        XCTAssertEqual(model.nextRequest(now: 5), bytes("DDA50300FFFD77"))
+
+        // 2. Authenticated session (authStage == 5) never re-enters login or halts on transient cmd 3 timeout.
+        let steady = BMSReadOnlyProtocol(family: .jbd, password: "654321")
+        XCTAssertEqual(steady.nextRequest(now: 0), bytes("DDA50300FFFD77"))
+        XCTAssertEqual(steady.append(basic, now: 0.1).count, 1)
+        XCTAssertEqual(steady.nextRequest(now: 1), bytes("DDA50400FFFC77"))
+        XCTAssertTrue(steady.append(jbdResponse(4, []), now: 1.1).isEmpty)
+        XCTAssertEqual(steady.nextRequest(now: 2), bytes("DDA50300FFFD77"))
+        XCTAssertEqual(steady.nextRequest(now: 5.5), bytes("DDA50300FFFD77"))
+        XCTAssertFalse(steady.halted)
+
+        // 3. 0x80 error on cmd 3 triggers login when password is set; 0x80 on cmd 4 backs off without halting.
+        let authErr = BMSReadOnlyProtocol(family: .jbd, password: "654321")
+        XCTAssertEqual(authErr.nextRequest(now: 0), bytes("DDA50300FFFD77"))
+        XCTAssertTrue(authErr.append(Data([0xdd, 0x80, 0x80, 0x00, 0xff, 0x80, 0x77]), now: 0.1).isEmpty)
+        let login = try XCTUnwrap(authErr.nextRequest(now: 1))
+        XCTAssertEqual(Array(login)[0..<3], [0xff, 0xaa, 0x15])
+        let auxErr = BMSReadOnlyProtocol(family: .jbd, password: "654321")
+        XCTAssertEqual(auxErr.nextRequest(now: 0), bytes("DDA50300FFFD77"))
+        XCTAssertEqual(auxErr.append(basic, now: 0.1).count, 1)
+        XCTAssertEqual(auxErr.nextRequest(now: 1), bytes("DDA50400FFFC77"))
+        XCTAssertTrue(auxErr.append(Data([0xdd, 0x80, 0x80, 0x00, 0xff, 0x80, 0x77]), now: 1.1).isEmpty)
+        XCTAssertFalse(auxErr.halted)
+        XCTAssertEqual(auxErr.nextRequest(now: 2), bytes("DDA50300FFFD77"))
+
+        // 4. Split unsolicited 0x03 frame survives nextRequest() for cmd 4.
+        var logs: [String] = []
+        let split = BMSReadOnlyProtocol(family: .jbd)
+        split.onDiagnostic = { logs.append($0) }
+        XCTAssertEqual(split.nextRequest(now: 0), bytes("DDA50300FFFD77"))
+        XCTAssertEqual(split.append(basic, now: 0.1).count, 1)
+        XCTAssertTrue(split.append(basic.prefix(20), now: 0.9).isEmpty)
+        XCTAssertEqual(split.nextRequest(now: 1.0), bytes("DDA50400FFFC77"))
+        XCTAssertEqual(split.append(basic.dropFirst(20), now: 1.1).count, 1)
+
+        // 5. Fallback logs never starve checksum error hex logs.
+        let diag = BMSReadOnlyProtocol(family: .jbd)
+        var diagLogs: [String] = []
+        diag.onDiagnostic = { diagLogs.append($0) }
+        for _ in 0..<5 { diag.jbdLog("fallback") }
+        diag.jbdLog("checksum hex=DEAD", isError: true)
+        XCTAssertEqual(diagLogs.filter { $0 == "fallback" }.count, 4)
+        XCTAssertTrue(diagLogs.contains("checksum hex=DEAD"))
+    }
     func testJK02Captured24And32CellLayoutsAndFragmentation() throws {
         for key in ["JK02_24S","JK02_32S","JK02_32S_v15"] {
             let p=BMSReadOnlyProtocol(family:.jikong);_ = p.nextRequest(now:0)

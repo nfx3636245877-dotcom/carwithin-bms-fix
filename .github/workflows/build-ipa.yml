@@ -96,7 +96,10 @@ jobs:
 
           > 原仓库地址：https://github.com/xmz28/CarWithin · https://github.com/zyfzsi/NinebotDash
 
-          ### 本版亮点（`v1.0.2-bms-fix` · Build 44）
+          ### 本版亮点（`v1.0.2-bms-fix` · Build 45）
+          - **新增「极核 AE3 Pro 5 寸（实验）」自适应档位（iOS & Android 双端同步）**：
+            - 官方 AE3 Pro 采用 5 寸 TFT 全彩屏，复用极核 PXC/MotoPlay 协议（含 `0x103b0`/`0x103a0`/`0x10470`/`0x104a0`/`0x10020` 等扩展通知 `cmd+1` 确认）。
+            - 因尚无 AE3 Pro 实车协商日志，本档位**按仪表实际协商的横屏偶数分辨率原样编码**（自适应 `480–2048 × 272–1080`，默认请求画布 `1600×770`、可手动调整分辨率/帧率/码率/编码档位），同时兼容 `800×480` 与 `1600×770` 两种面板规格。
           - **修复 PXC 车型（含五羊本田 NWF150）锁屏/息屏后画面冻结与仪表断连（同步上游 CarWithin PR #393 / `43bedd88`）**：
             - 为非 UFR150 的 PXC 车型（含 `NWF150` / `NS150GX` 等）启用 `PullStallWatchdog` 拉帧卡滞恢复，在 `waitingForIDR` 状态且编码冷却结束后每 1 秒重试请求关键帧，连续 2 秒未编码出画面时自动重建编码器。
             - 新增 `CodecCooldownRecovery` 0.5 秒 VideoToolbox 冷却与延迟 IDR 定时器，避免锁屏 `-12903` 报错后的早期 IDR 被丢弃后不再重请求。

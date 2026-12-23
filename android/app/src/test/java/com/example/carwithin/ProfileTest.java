@@ -82,6 +82,21 @@ public class ProfileTest {
         assertEquals(ae3,StreamProfile.decode(ae3.encode()));
     }
 
+    @Test public void zeehoAe3ProAdaptsReportedLandscapeSize(){
+        StreamProfile ae3Pro=StreamProfile.zeehoAe3Pro();
+        assertEquals(StreamProfile.Transport.ZEEHO_AE3_PRO_TCP,ae3Pro.transport());
+        assertTrue(ae3Pro.isZeeho());
+        assertTrue(ae3Pro.adaptiveZeeho());
+        assertTrue(ae3Pro.usesNewZeehoMedia());
+        assertTrue(ae3Pro.acceptsMediaSize(800,480));
+        assertTrue(ae3Pro.acceptsMediaSize(1024,600));
+        assertTrue(ae3Pro.acceptsMediaSize(1600,770));
+        assertFalse(ae3Pro.acceptsMediaSize(801,480));
+        assertFalse(ae3Pro.acceptsMediaSize(480,800));
+        assertTrue(ae3Pro.label().contains("AE3 Pro"));
+        assertEquals(ae3Pro,StreamProfile.decode(ae3Pro.encode()));
+    }
+
     @Test public void koveFramesCarryEachNalInItsOwnEnvelope() throws Exception {
         byte[] encoded = Kove450RRConnection.packetize(
             new byte[]{0,0,0,1,0x67,17,0,0,1,0x65,34}, 0x01020304);

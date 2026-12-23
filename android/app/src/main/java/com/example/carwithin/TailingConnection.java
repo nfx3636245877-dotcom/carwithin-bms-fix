@@ -201,13 +201,13 @@ final class TailingConnection implements AutoCloseable {
                 switch(cmd) {
                     case 0x10000:case 0x20000:case 0x10740:case 0x10040:case 0x70000000:break;
                     case 0x103b0:
-                        if(profile.transport()==StreamProfile.Transport.ZEEHO_SE_PLUS_TCP) {
+                        if(profile.transport()==StreamProfile.Transport.ZEEHO_SE_PLUS_TCP || profile.transport()==StreamProfile.Transport.ZEEHO_AE3_PRO_TCP) {
                             sendControl(s,cmd+1,m.id(),null);reply=false;break;
                         }
                         if(!profile.usesNewZeehoMedia())throw new IOException("未支持的仪表扩展通知");
                         break;
                     case 0x103a0:case 0x10470:case 0x104a0:case 0x10020:
-                        if(profile.transport()==StreamProfile.Transport.ZEEHO_SE_PLUS_TCP)
+                        if(profile.transport()==StreamProfile.Transport.ZEEHO_SE_PLUS_TCP || profile.transport()==StreamProfile.Transport.ZEEHO_AE3_PRO_TCP)
                             sendControl(s,cmd+1,m.id(),null);
                         else if(!profile.usesNewZeehoMedia())throw new IOException("未支持的仪表扩展通知");
                         reply=false;

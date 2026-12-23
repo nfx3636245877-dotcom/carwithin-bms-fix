@@ -30,6 +30,8 @@ struct ZeehoControlSmoke {
             precondition(ae2Reply == encoded)
             let ae4iReply = try TailingProtocol.zeehoExtensionReply(to: request, profile: .zeehoAE4i)
             precondition(ae4iReply == encoded)
+            let ae3ProReply = try TailingProtocol.zeehoExtensionReply(to: request, profile: .zeehoAE3Pro)
+            precondition(ae3ProReply == encoded)
             let repeatedReply = try TailingProtocol.zeehoExtensionReply(to: response, profile: .zeehoSEPlus)
             precondition(repeatedReply == nil)
         }
@@ -39,6 +41,11 @@ struct ZeehoControlSmoke {
             precondition(acknowledgement == nil)
         }
         precondition(TailingError.protocolFailure("test").localizedDescription.contains("test"))
-        print("PASS: SE+ and AE4i 0x103b0 acknowledgements, other profile isolation, identifiers, empty payloads, semantic-command and reply-loop exclusion")
+        precondition(TailingDisplayProfile.zeehoAE3Pro.outputSize(for: InstrumentFrameSize(width: 800, height: 480)) == InstrumentFrameSize(width: 800, height: 480))
+        precondition(TailingDisplayProfile.zeehoAE3Pro.outputSize(for: InstrumentFrameSize(width: 1024, height: 600)) == InstrumentFrameSize(width: 1024, height: 600))
+        precondition(TailingDisplayProfile.zeehoAE3Pro.outputSize(for: InstrumentFrameSize(width: 1600, height: 770)) == InstrumentFrameSize(width: 1600, height: 770))
+        precondition(TailingDisplayProfile.zeehoAE3Pro.outputSize(for: InstrumentFrameSize(width: 801, height: 480)) == nil)
+        precondition(TailingDisplayProfile.zeehoAE3Pro.outputSize(for: InstrumentFrameSize(width: 480, height: 800)) == nil)
+        print("PASS: SE+, AE4i and AE3 Pro 0x103b0 acknowledgements, adaptive sizing, other profile isolation, identifiers, empty payloads, semantic-command and reply-loop exclusion")
     }
 }

@@ -8,7 +8,7 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     public enum Scale { FIT, CROP, STRETCH }
     /** DIRECT sends the private RTP straight to UDP 5012 (five-inch / 4.3-inch). KCP wraps it in
      *  the ikcp conv=3 reliable layer the seven-inch meter requires on the same port. */
-    public enum Transport { DIRECT, KCP, TAILING_TCP, ZEEHO_TCP, YUNMO_TCP, KOVE_450RR_TCP, SHOUQU_JPEG_TCP, SHOUQU_SQ_TCP, ZEEHO_SE_PLUS_TCP, ZEEHO_AE2_TCP, KOVE_800X_EY_TCP, EASYCONN_TCP, NS150LA_TCP, NS150GX_TCP, NS125LA_TCP, RT150E_TCP, THINKERRIDE_TCP, EASYCONN_BLE_TCP, CFMOTO_800MTX_TCP, ZONTES_150D_TCP, NWT150_PRO_2025_TCP, ZXMOTO_820R_TCP, UFR150VVL_TCP, QJ600RS_TCP, KOVE800X_TRAVEL23_TCP, RC401_TCP, VOGE_SR250GT_TCP, ZXMOTO_500RR_TCP, PXC_HEARTBEAT_TCP, STORR500_TCP, PXC_LEGACY, PXC_NK_ADVANCED, PXC_552X_25, VOGE_PXC, TAILING_SEVEN }
+    public enum Transport { DIRECT, KCP, TAILING_TCP, ZEEHO_TCP, YUNMO_TCP, KOVE_450RR_TCP, SHOUQU_JPEG_TCP, SHOUQU_SQ_TCP, ZEEHO_SE_PLUS_TCP, ZEEHO_AE2_TCP, KOVE_800X_EY_TCP, EASYCONN_TCP, NS150LA_TCP, NS150GX_TCP, NS125LA_TCP, RT150E_TCP, THINKERRIDE_TCP, EASYCONN_BLE_TCP, CFMOTO_800MTX_TCP, ZONTES_150D_TCP, NWT150_PRO_2025_TCP, ZXMOTO_820R_TCP, UFR150VVL_TCP, QJ600RS_TCP, KOVE800X_TRAVEL23_TCP, RC401_TCP, VOGE_SR250GT_TCP, ZXMOTO_500RR_TCP, PXC_HEARTBEAT_TCP, STORR500_TCP, PXC_LEGACY, PXC_NK_ADVANCED, PXC_552X_25, VOGE_PXC, TAILING_SEVEN, ZEEHO_AE3_PRO_TCP }
     public StreamProfile(int width,int height,int fps,int bitrate,int rotation,Scale scale) {
         this(width,height,fps,bitrate,rotation,scale,Codec.H264,80,Transport.DIRECT,false);
     }
@@ -41,6 +41,13 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     /** 极核 AE3 / AE3i 5 寸：媒体协商上报 1600×770，按上报尺寸原样编码。 */
     public static StreamProfile zeehoAe3(){
         return new StreamProfile(1600,770,25,6000000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_TCP);
+    }
+    /** 极核 AE3 Pro 5 寸（实验）：实车上报尺寸待抓包确认，自适应仪表上报的横屏偶数分辨率（480–2048）。 */
+    public static StreamProfile zeehoAe3Pro(){
+        return zeehoAe3Pro(1600,770);
+    }
+    public static StreamProfile zeehoAe3Pro(int width,int height){
+        return new StreamProfile(width,height,25,5000000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_AE3_PRO_TCP,false);
     }
     public static StreamProfile zeehoSePlus(){
         return zeehoSePlus(800,480);
@@ -123,7 +130,7 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
         return new StreamProfile(width,height,10,1500000,0,Scale.FIT,Codec.JPEG,80,Transport.YUNMO_TCP);
     }
     boolean isZeeho(){return transport==Transport.ZEEHO_TCP || adaptiveZeeho();}
-    boolean adaptiveZeeho(){return transport==Transport.ZEEHO_SE_PLUS_TCP || transport==Transport.ZEEHO_AE2_TCP;}
+    boolean adaptiveZeeho(){return transport==Transport.ZEEHO_SE_PLUS_TCP || transport==Transport.ZEEHO_AE2_TCP || transport==Transport.ZEEHO_AE3_PRO_TCP;}
     boolean usesNewZeehoMedia(){
         return adaptiveZeeho() || transport==Transport.ZEEHO_TCP && (height==600 || width==2048 || (width==1600 && height==770));
     }
@@ -134,11 +141,14 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
                 reportedWidth>=reportedHeight && reportedWidth%2==0 && reportedHeight%2==0;
         if(transport==Transport.ZEEHO_AE2_TCP)
             return reportedWidth>=240 && reportedHeight>=240 && reportedWidth<=1920 && reportedHeight<=1080;
+        if(transport==Transport.ZEEHO_AE3_PRO_TCP)
+            return reportedWidth>=480 && reportedHeight>=272 && reportedWidth<=2048 && reportedHeight<=1080 &&
+                reportedWidth>=reportedHeight && reportedWidth%2==0 && reportedHeight%2==0;
         if(transport!=Transport.ZEEHO_TCP) return false;
         if(usesNewZeehoMedia()) return reportedWidth==width && reportedHeight==height;
         return reportedWidth==1024 && (reportedHeight==480 || reportedHeight==488);
     }
-    public String label(){return transport==Transport.EASYCONN_BLE_TCP?"EasyConn BLE H.264 / TCP":transport==Transport.THINKERRIDE_TCP?"ThinkerRide H.264 / TCP":transport==Transport.ZEEHO_SE_PLUS_TCP?"极核 SE+ 5/5.5 寸 H.264 / TCP":transport==Transport.ZEEHO_AE2_TCP?"极核 AE2 Pro 5 寸 H.264 / TCP":transport==Transport.ZEEHO_TCP?(width==1600?"极核 AE3 / AE3i 5 寸 H.264 / TCP":"极核 6.2 寸 H.264 / TCP"):transport==Transport.TAILING_TCP?"台铃 4.3 寸 JPEG / TCP":codec==Codec.JPEG?"九号 4.3 寸 JPEG（测试）":transport==Transport.KCP?"九号 7 寸 H.264 / KCP（实验）":"九号 H.264";}
+    public String label(){return transport==Transport.EASYCONN_BLE_TCP?"EasyConn BLE H.264 / TCP":transport==Transport.THINKERRIDE_TCP?"ThinkerRide H.264 / TCP":transport==Transport.ZEEHO_SE_PLUS_TCP?"极核 SE+ 5/5.5 寸 H.264 / TCP":transport==Transport.ZEEHO_AE2_TCP?"极核 AE2 Pro 5 寸 H.264 / TCP":transport==Transport.ZEEHO_AE3_PRO_TCP?"极核 AE3 Pro 5 寸 H.264 / TCP":transport==Transport.ZEEHO_TCP?(width==1600?"极核 AE3 / AE3i 5 寸 H.264 / TCP":"极核 6.2 寸 H.264 / TCP"):transport==Transport.TAILING_TCP?"台铃 4.3 寸 JPEG / TCP":codec==Codec.JPEG?"九号 4.3 寸 JPEG（测试）":transport==Transport.KCP?"九号 7 寸 H.264 / KCP（实验）":"九号 H.264";}
     public String encode(){return width+","+height+","+fps+","+bitrate+","+rotation+","+scale.ordinal()+","+codec.ordinal()+","+jpegQuality+","+transport.ordinal()+(qj550Es?",1":"");}
     public static StreamProfile decode(String text) {
         String[] v=text.split(",");
@@ -163,14 +173,14 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
             throw new IllegalArgumentException("赛 550ES 档需要 SE+ 传输");
         if (transport == Transport.THINKERRIDE_TCP && codec != Codec.H264)
             throw new IllegalArgumentException("ThinkerRide TCP 模式需要 H.264");
-        if((transport==Transport.ZEEHO_SE_PLUS_TCP || transport==Transport.ZEEHO_AE2_TCP) && codec!=Codec.H264)
+        if((transport==Transport.ZEEHO_SE_PLUS_TCP || transport==Transport.ZEEHO_AE2_TCP || transport==Transport.ZEEHO_AE3_PRO_TCP) && codec!=Codec.H264)
             throw new IllegalArgumentException("极核 TCP 模式需要 H.264");
         if(transport==Transport.ZEEHO_TCP && (codec!=Codec.H264 ||
                 !(width==1024 && (height==480 || height==600) || width==2048 && height==968
                   || width==1600 && height==770)))
             throw new IllegalArgumentException("极核 TCP 模式需要预设对应的 H.264 尺寸");
         if(transport==Transport.TAILING_TCP && codec!=Codec.JPEG)throw new IllegalArgumentException("台铃TCP模式仅支持JPEG");
-        int maxWidth=transport==Transport.ZEEHO_TCP?2048:1920;
+        int maxWidth=(transport==Transport.ZEEHO_TCP || transport==Transport.ZEEHO_AE3_PRO_TCP)?2048:1920;
         if(width<64||height<64||width>maxWidth||height>1920||(long)width*height>2073600||width%2!=0||height%2!=0)
             throw new IllegalArgumentException("宽高须为允许范围内的偶数，总像素不超过1920×1080");
         if(fps<5||fps>30||bitrate<250000||bitrate>8000000||rotation%90!=0||rotation<0||rotation>270||scale==null||codec==null||transport==null||jpegQuality<30||jpegQuality>95)

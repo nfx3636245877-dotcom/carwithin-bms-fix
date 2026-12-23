@@ -95,7 +95,8 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
     BENELLI_552X_2025("贝纳利 552X 25 款（实验）",
         StreamProfile.easyConn(800, 368, 30, 6000000, StreamProfile.Transport.PXC_552X_25)),
     BENELLI_552X_2026("贝纳利 552X 26 款（实验）",
-        StreamProfile.easyConn(800, 480, 30, 6000000, StreamProfile.Transport.PXC_LEGACY));
+        StreamProfile.easyConn(800, 480, 30, 6000000, StreamProfile.Transport.PXC_LEGACY)),
+    ZEEHO_AE3_PRO("极核 AE3 Pro 5 寸（实验）", StreamProfile.zeehoAe3Pro());
 
     val isInstrument get() = profile != null
     val isShouqu get() = this == SHOUQU_43 || this == SHOUQU_FIVE || this == SHOUQU_FIVE_JPEG || this == SHOUQU_62
@@ -128,7 +129,7 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
         NINEBOT_FIVE -> DeviceCatalog.ninebotFiveCandidate(name)
         NINEBOT_SEVEN -> name?.matches(Regex("DIRECT-[A-Za-z0-9]{8}")) == true
         TAILING, TAILING_SEVEN -> DeviceCatalog.tailingCandidate(name)
-        ZEEHO, ZEEHO_AE5I, ZEEHO_AE4I, ZEEHO_AE3, ZEEHO_AE6, ZEEHO_SEPLUS, ZEEHO_AE2, QJ_SAISA_450 ->
+        ZEEHO, ZEEHO_AE5I, ZEEHO_AE4I, ZEEHO_AE3, ZEEHO_AE3_PRO, ZEEHO_AE6, ZEEHO_SEPLUS, ZEEHO_AE2, QJ_SAISA_450 ->
             DeviceCatalog.zeehoCandidate(name)
         QJ_SAISA_550_ES -> DeviceCatalog.qj550EsCandidate(name)
         SHOUQU_FIVE -> DeviceCatalog.shouquCandidate(name) ||

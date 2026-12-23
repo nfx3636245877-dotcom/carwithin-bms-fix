@@ -210,7 +210,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         return rates[index]
     }
     private var selectedZeehoFrameRate: ZeehoFrameRate {
-        if outputMode == .zeehoAE4i || outputMode == .zeehoAE6 || outputMode == .zeehoAE3 || outputMode == .zeehoAE8 { return selectedZeehoAE4iFrameRate }
+        if outputMode == .zeehoAE4i || outputMode == .zeehoAE6 || outputMode == .zeehoAE3 || outputMode == .zeehoAE3Pro || outputMode == .zeehoAE8 { return selectedZeehoAE4iFrameRate }
         if outputMode == .zeehoSEPlus {
             let rates = ZeehoFrameRate.allCases
             let index = max(0, min(zeehoSEPlusFrameRateControl.selectedSegmentIndex, rates.count - 1))
@@ -239,7 +239,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var usesAutomaticZeehoAddress: Bool {
         if outputMode == .zeehoSEPlus { return zeehoSEPlusAutomaticSwitch.isOn }
         if outputMode == .zeehoAE5i { return true }
-        return (outputMode == .zeeho || outputMode == .zeehoAE4i || outputMode == .zeehoAE6 || outputMode == .zeehoAE3 || outputMode == .zeehoAE8) && zeeho62AutomaticSwitch.isOn
+        return (outputMode == .zeeho || outputMode == .zeehoAE4i || outputMode == .zeehoAE6 || outputMode == .zeehoAE3 || outputMode == .zeehoAE3Pro || outputMode == .zeehoAE8) && zeeho62AutomaticSwitch.isOn
     }
     private var activeZeehoAddressField: UITextField {
         if outputMode == .qjSaisai450 { return qjZeehoAddressField }
@@ -449,10 +449,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         case wuyangNWF150 = 68, storr500 = 69, vogeDS625X = 70
         case nwt150Compatible = 71, wuyangNWZ150 = 72
         case tailingSeven = 73
+        case zeehoAE3Pro = 74
         case carLinkDirect = 201
         case declaredProtocol = 202
         // Display order is independent of the persisted raw values above.
-        static let menuOrder: [Self] = [.browser, .carLife, .carLinkDirect, .airPlay, .ninebot43, .ninebot, .ninebotSeven, .tailing, .tailingSeven, .zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3, .zeehoAE8, .cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto800MTX, .cfmoto450MT, .cfmoto450NK, .cfmoto675NK, .cfmoto800NKAdvanced, .cfmoto675SRR, .shouqu, .shouqu5, .shouqu5JPEG, .shouqu62, .ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .wuyangNWZ150, .nwt150Pro2025, .nwt150Compatible, .wuyangNWF150, .storr500, .zongshenRT150E, .ufr150vvl, .zxmoto820r, .zxmoto25, .zxmoto26, .benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .benelliTRK, .vogeDS625X, .vogeDS800X, .zontes150D, .zontes368E, .zontes368G, .zontes703RR, .qjSRT550, .kove625X, .moriniXCape1200, .kove450Rally, .kove800X, .kove650, .qjSaisai450, .qjSaisai600RS, .cfmoto500SR, .vogeSR150C, .voge250RR, .kove800XEasyConn, .kove800XTravel24, .kove450R, .kove450RR, .kove450RRHighPerf, .kove450RRManIsland2, .kove800XHard]
+        static let menuOrder: [Self] = [.browser, .carLife, .carLinkDirect, .airPlay, .ninebot43, .ninebot, .ninebotSeven, .tailing, .tailingSeven, .zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3, .zeehoAE8, .cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto800MTX, .cfmoto450MT, .cfmoto450NK, .cfmoto675NK, .cfmoto800NKAdvanced, .cfmoto675SRR, .shouqu, .shouqu5, .shouqu5JPEG, .shouqu62, .ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .wuyangNWZ150, .nwt150Pro2025, .nwt150Compatible, .wuyangNWF150, .storr500, .zongshenRT150E, .ufr150vvl, .zxmoto820r, .zxmoto25, .zxmoto26, .benelli552X2024, .benelli552X2024Test2, .benelli552X2025, .benelli552X2026, .benelliTRK, .vogeDS625X, .vogeDS800X, .zontes150D, .zontes368E, .zontes368G, .zontes703RR, .qjSRT550, .kove625X, .moriniXCape1200, .kove450Rally, .kove800X, .kove650, .qjSaisai450, .qjSaisai600RS, .cfmoto500SR, .vogeSR150C, .voge250RR, .kove800XEasyConn, .kove800XTravel24, .kove450R, .kove450RR, .kove450RRHighPerf, .kove450RRManIsland2, .kove800XHard, .zeehoAE3Pro]
         var menuIndex: Int { Self.menuOrder.firstIndex(of: self)! }
         var isZXMoto: Bool { self == .zxmoto25 || self == .zxmoto26 }
         var zxmotoPresetAddress: String? {
@@ -478,6 +479,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             case .zeehoAE6: return CWL("极核 AE6 Pro 6.2 寸")
             case .zeehoAE5i: return "极核 AE5i/AE5i Pro 6.2 寸"
             case .zeehoAE3: return CWL("极核 AE3 / AE3i 5 寸") + CWL("（实验）")
+            case .zeehoAE3Pro: return "极核 AE3 Pro 5 寸（实验）"
             case .zeehoAE8: return "极核 AE8 8 寸（实验）"
             case .zeeho: return CWL("极核 AE4 MAX2+ 6.2 寸")
             case .zeehoSEPlus: return CWL("极核 SE+ 5/5.5 寸")
@@ -504,6 +506,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             case .zeehoAE4i: return .zeehoAE4i
             case .zeehoAE6: return .zeehoAE4i
             case .zeehoAE3: return .zeehoAE3
+            case .zeehoAE3Pro: return .zeehoAE3Pro
             case .zeehoAE5i: return .zeehoAE5i
             case .zeehoAE8: return .zeehoAE8
             case .zeehoAE2: return .zeehoAE2
@@ -617,7 +620,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         return HeadUnitOutput.menuOrder.indices.contains(index) ? HeadUnitOutput.menuOrder[index] : .browser
     }
     /// 仪表自己出画面时，本机预览只是额外负担：离开 App 后暂停解码，也不再开画中画。
-    private var pausesLocalPreviewWhenInactive: Bool { outputMode == .zeehoSEPlus || outputMode == .zeehoAE4i || outputMode == .zeehoAE5i || outputMode == .zeehoAE6 || outputMode == .zeehoAE3 || outputMode == .zeehoAE8 }
+    private var pausesLocalPreviewWhenInactive: Bool { outputMode == .zeehoSEPlus || outputMode == .zeehoAE4i || outputMode == .zeehoAE5i || outputMode == .zeehoAE6 || outputMode == .zeehoAE3 || outputMode == .zeehoAE3Pro || outputMode == .zeehoAE8 }
     /// 仅 NS125LA / RT150E / UFR150 / EasyConn 旧协议需要 CarPlay 音频通道；
     /// CarPlayInfo.features(audio: false) 已保留 MFi 认证位，iOS 16+ 极核/九号等仪表不再强制开启音频，
     /// 避免出现「CarPlay 车载」劫持车机蓝牙音响及 AVAudioSession 卡顿（OSStatus -50）。
@@ -2125,8 +2128,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             config.zeehoQianjiang = outputMode == .qjSaisai450
             config.zeehoFrameRate = selectedZeehoFrameRate
             config.zeehoVideoMode = selectedZeehoVideoMode
-            config.zeehoBitrate = (outputMode == .zeehoAE4i || outputMode == .zeehoAE6 || outputMode == .zeehoAE3 || outputMode == .zeehoAE8) ? selectedZeehoAE4iBitrate : .auto
-            config.zeehoEncodeProfile = (outputMode == .zeehoAE4i || outputMode == .zeehoAE6 || outputMode == .zeehoAE3 || outputMode == .zeehoAE8) ? selectedZeehoAE4iEncodeProfile : .baseline
+            config.zeehoBitrate = (outputMode == .zeehoAE4i || outputMode == .zeehoAE6 || outputMode == .zeehoAE3 || outputMode == .zeehoAE3Pro || outputMode == .zeehoAE8) ? selectedZeehoAE4iBitrate : .auto
+            config.zeehoEncodeProfile = (outputMode == .zeehoAE4i || outputMode == .zeehoAE6 || outputMode == .zeehoAE3 || outputMode == .zeehoAE3Pro || outputMode == .zeehoAE8) ? selectedZeehoAE4iEncodeProfile : .baseline
             config.zeehoAutomaticAddress = usesAutomaticZeehoAddress
             config.zeehoAddress = outputMode == .zeehoAE5i ? "" : (activeZeehoAddressField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -3695,7 +3698,7 @@ extension ReceiverViewController {
         let brands: [(String, [HeadUnitOutput])] = [
             (CWL("九号"), [.ninebot43, .ninebot, .ninebotSeven]),
             (CWL("台铃"), [.tailing, .tailingSeven]),
-            (CWL("极核"), [.zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3, .zeehoAE8]),
+            (CWL("极核"), [.zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3, .zeehoAE3Pro, .zeehoAE8]),
             (CWL("春风"), [.cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto800MTX, .cfmoto450MT, .cfmoto450NK, .cfmoto675NK, .cfmoto800NKAdvanced, .cfmoto675SRR, .cfmoto500SR]),
             (CWL("首驱"), [.shouqu, .shouqu5, .shouqu5JPEG, .shouqu62]),
             (CWL("本田"), [.ns150la, .sundiroNS125LA, .ns150gx25, .wuyangNWG150, .wuyangNWZ150, .nwt150Pro2025, .nwt150Compatible, .wuyangNWF150]),
@@ -4362,8 +4365,9 @@ extension ReceiverViewController {
             case "AE2": return [.zeehoAE2]
             case "AE4I": return [.zeehoAE4i]
             case "AE6": return [.zeehoAE6]
-            case "AE3", "AE3I": return [.zeehoAE3]
-            default: return [.zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3]
+            case "AE3PRO": return [.zeehoAE3Pro]
+            case "AE3", "AE3I": return [.zeehoAE3, .zeehoAE3Pro]
+            default: return [.zeeho, .zeehoAE5i, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .zeehoAE6, .zeehoAE3, .zeehoAE3Pro]
             }
         }
     }
@@ -5519,7 +5523,7 @@ extension ReceiverViewController {
                 .field(CWL("镜像端口"), zxmotoPortField, placeholder: "11111"),
                 .note(zxmotoStatus)
             ])]
-        case .zeeho, .zeehoAE4i, .zeehoAE6, .zeehoAE3, .zeehoAE5i, .zeehoAE8, .zeehoSEPlus, .zeehoAE2, .qjSaisai450:
+        case .zeeho, .zeehoAE4i, .zeehoAE6, .zeehoAE3, .zeehoAE3Pro, .zeehoAE5i, .zeehoAE8, .zeehoSEPlus, .zeehoAE2, .qjSaisai450:
             let name: String
             switch outputMode {
             case .zeehoAE2: name = "极核 AE2 Pro 5 寸"
@@ -5528,6 +5532,7 @@ extension ReceiverViewController {
             case .zeehoAE4i: name = CWL("极核 AE4i Pro+ 6.2 寸（2048×968）")
             case .zeehoAE6: name = CWL("极核 AE6 Pro 6.2 寸（2048×968）")
             case .zeehoAE3: name = CWL("极核 AE3 / AE3i 5 寸（1600×770）")
+            case .zeehoAE3Pro: name = "极核 AE3 Pro 5 寸（自适应）"
             case .zeehoAE5i: name = "极核 AE5i/AE5i Pro 6.2 寸（1024×480）"
             case .zeehoAE8: name = "极核 AE8 8 寸（1280×672 满屏）"
             default: name = "极核 AE4 MAX2+ 6.2 寸"
@@ -5548,8 +5553,8 @@ extension ReceiverViewController {
                     rows.append(.control(CWL("仪表目标帧率"), icon: ("gauge.with.dots.needle.67percent", .systemGreen), zeehoCommonFrameRateControl))
                 }
             }
-            if outputMode == .zeehoAE4i || outputMode == .zeehoAE6 || outputMode == .zeehoAE3 || outputMode == .zeehoAE8 {
-                rows.append(.info(CWL("画面规格"), outputMode == .zeehoAE8 ? "跟随仪表上报尺寸 · 默认 1280×672 · H.264" : outputMode == .zeehoAE3 ? "1600×770 · H.264" : CWL("跟随仪表上报尺寸 · 最高 2048×968 · H.264")))
+            if outputMode == .zeehoAE4i || outputMode == .zeehoAE6 || outputMode == .zeehoAE3 || outputMode == .zeehoAE3Pro || outputMode == .zeehoAE8 {
+                rows.append(.info(CWL("画面规格"), outputMode == .zeehoAE8 ? "跟随仪表上报尺寸 · 默认 1280×672 · H.264" : outputMode == .zeehoAE3 ? "1600×770 · H.264" : outputMode == .zeehoAE3Pro ? "跟随仪表上报尺寸（480–2048）· H.264" : CWL("跟随仪表上报尺寸 · 最高 2048×968 · H.264")))
                 rows.append(.control(CWL("仪表目标帧率"), icon: ("gauge.with.dots.needle.67percent", .systemGreen), zeehoAE4iFrameRateControl))
                 rows.append(.control(CWL("编码码率"), icon: ("speedometer", .systemOrange), zeehoAE4iBitrateControl))
                 rows.append(.control(CWL("编码档位"), icon: ("film", .systemIndigo), zeehoAE4iEncodeProfileControl))

@@ -64,7 +64,8 @@ jobs:
           TAG="android-v${VERSION}-bms-fix"
           TITLE="NFX car Android ${TAG}（同步 CarWithin Android 1.2.1 + 毛玻璃 UI + 蚂蚁 BMS 修复）"
           APK_PATH="dist-android/${APK_NAME}"
-          NOTES="基于原项目 @xmz28 / xmz28/CarWithin Android 同步构建（${TAG}）：
+          NOTES="基于原项目 @xmz28 / xmz28/CarWithin Android 同步构建（${TAG} · Build 41）：
+          - 新增「极核 AE3 Pro 5 寸（实验）」自适应档位（自适应仪表上报的横屏偶数分辨率 480–2048 × 272–1080，含 MotoPlay 扩展通知确认）
           - 同步改名为 NFX car 并更换 3D 毛玻璃仪表图标
           - 升级苹果原生风格毛玻璃卡片 UI 与蓝紫环境微光背景（深浅色自适应）
           - 同步放宽蚂蚁 BMS 蓝牙连接与读取超时（18s），减少高帧率投屏并发下的误超时

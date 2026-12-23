@@ -42,9 +42,9 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     public static StreamProfile zeehoAe3(){
         return new StreamProfile(1600,770,25,6000000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_TCP);
     }
-    /** 极核 AE3 Pro 5 寸（实验）：实车上报尺寸待抓包确认，自适应仪表上报的横屏偶数分辨率（480–2048）。 */
+    /** 极核 AE3 Pro 5 寸：与 AE3 / AE3i 相同，使用 1600×770 / 25 FPS / 6 Mbps 参数。 */
     public static StreamProfile zeehoAe3Pro(){
-        return zeehoAe3Pro(1600,770);
+        return zeehoAe3();
     }
     public static StreamProfile zeehoAe3Pro(int width,int height){
         return new StreamProfile(width,height,25,5000000,0,Scale.FIT,Codec.H264,80,Transport.ZEEHO_AE3_PRO_TCP,false);

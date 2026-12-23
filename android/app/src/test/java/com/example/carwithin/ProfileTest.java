@@ -82,18 +82,16 @@ public class ProfileTest {
         assertEquals(ae3,StreamProfile.decode(ae3.encode()));
     }
 
-    @Test public void zeehoAe3ProAdaptsReportedLandscapeSize(){
+    @Test public void zeehoAe3ProMatchesAe3Profile(){
         StreamProfile ae3Pro=StreamProfile.zeehoAe3Pro();
-        assertEquals(StreamProfile.Transport.ZEEHO_AE3_PRO_TCP,ae3Pro.transport());
-        assertTrue(ae3Pro.isZeeho());
-        assertTrue(ae3Pro.adaptiveZeeho());
+        assertEquals(StreamProfile.zeehoAe3(),ae3Pro);
+        assertEquals(1600,ae3Pro.width());
+        assertEquals(770,ae3Pro.height());
+        assertEquals(6000000,ae3Pro.bitrate());
+        assertEquals(StreamProfile.Transport.ZEEHO_TCP,ae3Pro.transport());
         assertTrue(ae3Pro.usesNewZeehoMedia());
-        assertTrue(ae3Pro.acceptsMediaSize(800,480));
-        assertTrue(ae3Pro.acceptsMediaSize(1024,600));
         assertTrue(ae3Pro.acceptsMediaSize(1600,770));
-        assertFalse(ae3Pro.acceptsMediaSize(801,480));
-        assertFalse(ae3Pro.acceptsMediaSize(480,800));
-        assertTrue(ae3Pro.label().contains("AE3 Pro"));
+        assertFalse(ae3Pro.acceptsMediaSize(1024,480));
         assertEquals(ae3Pro,StreamProfile.decode(ae3Pro.encode()));
     }
 

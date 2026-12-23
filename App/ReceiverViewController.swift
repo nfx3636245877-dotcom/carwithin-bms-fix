@@ -506,7 +506,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             case .zeehoAE4i: return .zeehoAE4i
             case .zeehoAE6: return .zeehoAE4i
             case .zeehoAE3: return .zeehoAE3
-            case .zeehoAE3Pro: return .zeehoAE3Pro
+            case .zeehoAE3Pro: return .zeehoAE3
             case .zeehoAE5i: return .zeehoAE5i
             case .zeehoAE8: return .zeehoAE8
             case .zeehoAE2: return .zeehoAE2
@@ -5532,7 +5532,7 @@ extension ReceiverViewController {
             case .zeehoAE4i: name = CWL("极核 AE4i Pro+ 6.2 寸（2048×968）")
             case .zeehoAE6: name = CWL("极核 AE6 Pro 6.2 寸（2048×968）")
             case .zeehoAE3: name = CWL("极核 AE3 / AE3i 5 寸（1600×770）")
-            case .zeehoAE3Pro: name = "极核 AE3 Pro 5 寸（自适应）"
+            case .zeehoAE3Pro: name = "极核 AE3 Pro 5 寸（1600×770）"
             case .zeehoAE5i: name = "极核 AE5i/AE5i Pro 6.2 寸（1024×480）"
             case .zeehoAE8: name = "极核 AE8 8 寸（1280×672 满屏）"
             default: name = "极核 AE4 MAX2+ 6.2 寸"
@@ -5554,7 +5554,7 @@ extension ReceiverViewController {
                 }
             }
             if outputMode == .zeehoAE4i || outputMode == .zeehoAE6 || outputMode == .zeehoAE3 || outputMode == .zeehoAE3Pro || outputMode == .zeehoAE8 {
-                rows.append(.info(CWL("画面规格"), outputMode == .zeehoAE8 ? "跟随仪表上报尺寸 · 默认 1280×672 · H.264" : outputMode == .zeehoAE3 ? "1600×770 · H.264" : outputMode == .zeehoAE3Pro ? "跟随仪表上报尺寸（480–2048）· H.264" : CWL("跟随仪表上报尺寸 · 最高 2048×968 · H.264")))
+                rows.append(.info(CWL("画面规格"), outputMode == .zeehoAE8 ? "跟随仪表上报尺寸 · 默认 1280×672 · H.264" : (outputMode == .zeehoAE3 || outputMode == .zeehoAE3Pro) ? "1600×770 · H.264" : CWL("跟随仪表上报尺寸 · 最高 2048×968 · H.264")))
                 rows.append(.control(CWL("仪表目标帧率"), icon: ("gauge.with.dots.needle.67percent", .systemGreen), zeehoAE4iFrameRateControl))
                 rows.append(.control(CWL("编码码率"), icon: ("speedometer", .systemOrange), zeehoAE4iBitrateControl))
                 rows.append(.control(CWL("编码档位"), icon: ("film", .systemIndigo), zeehoAE4iEncodeProfileControl))

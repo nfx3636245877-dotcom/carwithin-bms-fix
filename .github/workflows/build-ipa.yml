@@ -96,7 +96,12 @@ jobs:
 
           > 原仓库地址：https://github.com/xmz28/CarWithin · https://github.com/zyfzsi/NinebotDash
 
-          ### 本版亮点（`v1.0.2-bms-fix` · Build 43）
+          ### 本版亮点（`v1.0.2-bms-fix` · Build 44）
+          - **修复 PXC 车型（含五羊本田 NWF150）锁屏/息屏后画面冻结与仪表断连（同步上游 CarWithin PR #393 / `43bedd88`）**：
+            - 为非 UFR150 的 PXC 车型（含 `NWF150` / `NS150GX` 等）启用 `PullStallWatchdog` 拉帧卡滞恢复，在 `waitingForIDR` 状态且编码冷却结束后每 1 秒重试请求关键帧，连续 2 秒未编码出画面时自动重建编码器。
+            - 新增 `CodecCooldownRecovery` 0.5 秒 VideoToolbox 冷却与延迟 IDR 定时器，避免锁屏 `-12903` 报错后的早期 IDR 被丢弃后不再重请求。
+            - 新增 `KeyframeRequestSchedule` 协调 250ms 节流窗口内的关键帧请求，防止上一帧刚到达、下一轮恢复请求立即落入节流窗口被静默丢弃（造成死锁直到解锁）。
+          - **网页模式同样输出非 `en0` Wi-Fi 接口诊断日志**，便于定位多网卡/越狱机型地址问题。
           - **修复部分 iOS 16 / 越狱机型 Wi-Fi IPv4 不在 `en0` 导致一直提示等待地址的问题**：`wifiIPv4Address()` 优先使用 `en0`，若为空则自动回退到其他 `en*` 接口或非蜂窝/非 VPN 的 `192.168.x.x` 接口（跳过 `pdp_ip`/`utun`/`ipsec`/`awdl`/`llw`/`lo`/`anpi`），并在诊断日志中输出 `接口名=IPv4`。同步应用于极核仪表重连地址检测。
           - **修复 iOS 车型菜单空白与缺失（含五羊本田 NWF150 / NWT150 Pro）**：补全 `HeadUnitOutput.motorcycleProfile` 中遗漏的 10 个车型映射（`wuyangNWF150`、`nwt150Pro2025`、`storr500`、`vogeDS625X`、`voge250RR`、`cfmoto800MTX`、`cfmoto450MT`、`cfmoto450NK`、`cfmoto675NK`、`cfmoto800NKAdvanced`），并补齐春风与无极品牌菜单分组；等待 Wi-Fi 时同步记录非回环 IPv4 诊断信息。
           - **清理上游个人收款/联系残留**：移除旧支付宝收款码、旧支付宝链接、旧抖音短链、上游联系邮箱及外部赞赏名单；赞赏与关注仅保留 NFX 本人微信赞赏码与抖音（`56543000156`），开源致谢保留 GPL-3.0 项目署名。

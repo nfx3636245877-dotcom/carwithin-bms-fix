@@ -2587,7 +2587,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 waitForLocalNetwork(waitingForVehicle: waitingForVehicle)
                 return
             }
-            if outputMode.usesInstrumentWiFi, let entry = ReceiverConfiguration.wifiIPv4Entry(), entry.interface != "en0" {
+            if let entry = ReceiverConfiguration.wifiIPv4Entry(), entry.interface != "en0" {
                 log("本机 Wi-Fi 使用非 en0 接口：\(entry.interface)=\(entry.address)")
             }
             let settlesBrowserNetwork = usesBrowserWiFiStability

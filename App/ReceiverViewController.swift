@@ -1329,6 +1329,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 guard self.outputMode == .zeeho else { return }
             case .cfmoto:
                 guard self.outputMode.cfmoto else { return }
+            case .wuyangNWF150:
+                guard self.outputMode == .wuyangNWF150 else { return }
             }
             let reason = instrument == .ninebot
                 ? CWL("九号仪表已回连，正在恢复 CarPlay 视频源")

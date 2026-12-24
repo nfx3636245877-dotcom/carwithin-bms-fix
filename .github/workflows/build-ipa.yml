@@ -96,7 +96,10 @@ jobs:
 
           > 原仓库地址：https://github.com/xmz28/CarWithin · https://github.com/zyfzsi/NinebotDash
 
-          ### 本版亮点（`v1.0.2-bms-fix` · Build 48）
+          ### 本版亮点（`v1.0.2-bms-fix` · Build 49）
+          - **修复五羊本田 NWF150（及 `NS150GX` / `NWG150` / `NWZ150`）回连后卡在旧帧不动的问题**：
+            - 当仪表超时重连且 CarPlay 事件通道已断开时，旧逻辑未清空缓存帧 `latest` 也未触发视频源重建，导致重复发送旧画面上千帧（`288` / `722` 字节静态 P 帧）。
+            - 现为 `usesFreshVideoRecovery` 车型在重连后立即清空旧帧、等待新 IDR 并保持空响应保活；同时为 `NWF150` 接入 `watchVideoAfterReconnect` 与 `onStaleInstrumentSource`（若 3 秒内无新 CarPlay 画面则自动重启 CarPlay 恢复），并补齐无事件通道时的关键帧跳过诊断日志。
           - **同步上游多语言本地化（PR #392 / `c658178d`）并深度清理 iOS 词条品牌残留**：无损合入 **繁体中文（`zh-Hant`）、日语（`ja`）、意大利语（`it`）** 界面与权限说明（共 3,664 条本地化词条，保留全部 `NFX car` 定制项与 `AE3 Pro`），同时将 `Localizable.xcstrings` 中原本仍显示 `CarWithin` 的 120+ 条用户可见译文（含 `zh-Hans` 33 条及英文/外语译文）统一修正为 `NFX car`（保留 `xmz28/CarWithin` 开源署名与仓库链接）。
           - **合入上游 PR #394（`d5774ba5`）修复网页模式 MSE 播放器缓冲边缘卡帧**：新增 `requestVideoFrameCallback` 真实出帧检测与 `bufferContains()` 区间校验，缓冲耗尽或停在边缘时可自动重启恢复；页面脚本版本升至 `1.0.5`，并清理英文页面及 `oemIconLabel` 默认文案残留。
           - **收紧 iOS 非 `en0` Wi-Fi IPv4 回退规则**：跳过个人热点/USB 共享段 `172.20.10.x` 与非私有地址（如 `100.64–127.x`），仅在 `192.168.x.x` 或私有局域网段（`10.x` / `172.16–31.x`）内回退。

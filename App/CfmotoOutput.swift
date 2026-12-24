@@ -239,7 +239,7 @@ final class CfmotoOutput {
                         guard active else { break }
                         let size = conn.mediaSize
                         onNegotiatedCanvas?(size)
-                        let recovered = disconnectedSince != nil && (onReconnected != nil || isNWT150)
+                        let recovered = disconnectedSince != nil && (onReconnected != nil || isNWT150 || usesFreshVideoRecovery)
                         queue.sync {
                             if recovered {
                                 latest = nil
@@ -264,7 +264,7 @@ final class CfmotoOutput {
                         if recovered {
                             onLog("\(profile.label)已重新握手（本机 Wi-Fi \(attemptAddress)），等待新画面")
                             onReconnected?(attemptAddress)
-                            if isNWT150 { requestKeyframe() }
+                            if (isNWT150 || usesFreshVideoRecovery) && onReconnected == nil { requestKeyframe() }
                         }
                         if isVoge250RR {
                             try pumpVoge250RR(conn)

@@ -111,13 +111,14 @@ final class NativeReceiver {
     var onZeehoState: ((String) -> Void)?
     private let ninebot = NinebotOutput()
     enum ReconnectingInstrument {
-        case ninebot, zeeho62, cfmoto
+        case ninebot, zeeho62, cfmoto, wuyangNWF150
 
         var name: String {
             switch self {
             case .ninebot: return "九号"
             case .zeeho62: return "极核 6.2 寸"
             case .cfmoto: return "春风"
+            case .wuyangNWF150: return "NWF150"
             }
         }
     }
@@ -126,6 +127,7 @@ final class NativeReceiver {
     private var lastInstrumentVideoAt: TimeInterval?
     private var instrumentReconnectProbe = UUID()
     private var instrumentVideoStale = false
+    private var lastMissingEventChannelLog = -Double.infinity
     var onNinebotState: ((String) -> Void)?
     var onMotorcycleState: ((String) -> Void)?
     private let motorcycle = MotorcycleOutput(name: "motorcycle")
@@ -513,9 +515,14 @@ final class NativeReceiver {
                     } else {
                         onGiveUp = nil
                     }
-                    let onReconnected: ((String) -> Void)? = profile == .cfmoto800MTX
-                        ? { [weak self] address in self?.watchVideoAfterReconnect(.cfmoto, address: address, run: generation) }
-                        : nil
+                    let onReconnected: ((String) -> Void)?
+                    if profile == .cfmoto800MTX {
+                        onReconnected = { [weak self] address in self?.watchVideoAfterReconnect(.cfmoto, address: address, run: generation) }
+                    } else if profile == .wuyangNWF150 {
+                        onReconnected = { [weak self] address in self?.watchVideoAfterReconnect(.wuyangNWF150, address: address, run: generation) }
+                    } else {
+                        onReconnected = nil
+                    }
                     let onNegotiatedCanvas: ((PxcConnection.MediaSize) -> Void)?
                     if profile.motoplayInitialCanvas != nil {
                         onNegotiatedCanvas = { [weak self] size in
@@ -961,8 +968,15 @@ final class NativeReceiver {
     }
     private func sendLegacyKeyFrameRequest() {
         guard keyframeSchedule.isWanted else { return }
-        guard let media = sessions.values.first(where: { $0.media?.hasEventChannel == true })?.media,
-              let attempt = keyframeSchedule.beginAttempt(nowNanoseconds: DispatchTime.now().uptimeNanoseconds) else { return }
+        guard let media = sessions.values.first(where: { $0.media?.hasEventChannel == true })?.media else {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastMissingEventChannelLog >= 5 {
+                lastMissingEventChannelLog = now
+                log("关键帧请求跳过：当前无可用 CarPlay 事件通道（视频源可能已断开）")
+            }
+            return
+        }
+        guard let attempt = keyframeSchedule.beginAttempt(nowNanoseconds: DispatchTime.now().uptimeNanoseconds) else { return }
         guard media.requestKeyFrame() else { return }
         if attempt.number == 1 { log(CWL("已请求关键帧（{1}）", [String(describing: keyframeSchedule.reason)])) }
         guard attempt.number < KeyframeRequestSchedule.maximumAttempts else {
@@ -996,6 +1010,7 @@ final class NativeReceiver {
         receivedBrowserVideo = false
         lastInstrumentVideoAt = nil
         instrumentVideoStale = false
+        lastMissingEventChannelLog = -.infinity
         videoOutput.stop()
         carLife.stop()
         zeeho.stop()
@@ -1127,6 +1142,7 @@ final class NativeReceiver {
                     }
                     if configuration.ninebotAddress != nil || configuration.cfmotoProfile != nil ||
                         configuration.motorcycleProfile == .cfmoto800MTX ||
+                        configuration.motorcycleProfile == .wuyangNWF150 ||
                         (configuration.zeehoAddress != nil && configuration.zeehoProfile == .zeeho62) {
                         if self.lastInstrumentVideoAt != nil || keyframe {
                             if self.lastInstrumentVideoAt == nil || self.instrumentVideoStale {

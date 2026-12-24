@@ -721,6 +721,28 @@ class MainActivity : ComponentActivity() {
                                                 editingArea = false
                                             }
                                             Rule()
+                                            var scaleExpanded by remember(state.model) { mutableStateOf(false) }
+                                            Box {
+                                                val scaleLabel = if (state.outputScaleMode == OutputScaleMode.AUTO) {
+                                                    val presetScale = (state.imported?.profile ?: state.model.profile)?.scale()
+                                                    val presetText = when (presetScale) {
+                                                        StreamProfile.Scale.CROP -> "铺满"
+                                                        StreamProfile.Scale.STRETCH -> "拉伸"
+                                                        else -> "适应"
+                                                    }
+                                                    "${state.outputScaleMode.title}（${presetText}）"
+                                                } else state.outputScaleMode.title
+                                                Setting(Icons.Outlined.Build, Blue, "画面缩放", scaleLabel, selector = true) { scaleExpanded = true }
+                                                DropdownMenu(scaleExpanded, { scaleExpanded = false }) {
+                                                    OutputScaleMode.entries.forEach { mode ->
+                                                        DropdownMenuItem(text = { Text("${mode.title}（${mode.note}）") }, onClick = {
+                                                            service.selectOutputScaleMode(mode)
+                                                            scaleExpanded = false
+                                                        })
+                                                    }
+                                                }
+                                            }
+                                            Rule()
                                         }
                                         var expanded by remember { mutableStateOf(false) }
                                         Box {

@@ -127,6 +127,7 @@ internal data class ProjectionState(
     val resolvedCanvasWidth: Int = InstrumentOutput.WIDTH,
     val resolvedCanvasHeight: Int = InstrumentOutput.HEIGHT,
     val model: InstrumentModel = InstrumentModel.BROWSER,
+    val outputScaleMode: OutputScaleMode = OutputScaleMode.AUTO,
     val imported: VehicleProfile? = null,
     val logs: List<String> = emptyList(),
     val browserUrl: String? = null,
@@ -344,12 +345,14 @@ class ProjectionService : Service() {
             ?: defaultCarLifeResolutionMode(initialModel)
         val (phoneW, phoneH) = phoneScreenSize()
         val (canvasW, canvasH) = resolveCarLifeCanvas(savedResMode, initialModel, phoneW, phoneH)
+        val savedScaleMode = outputScaleMode(initialModel, initialProfile)
+        preview.setScaleOverride(savedScaleMode.scale)
         mutableState.update {
             it.copy(fps = settings.getInt("fps", DEFAULT_CARLIFE_FPS).takeIf { fps -> fps in carLifeFrameRates } ?: DEFAULT_CARLIFE_FPS,
                 resolutionMode = savedResMode,
                 resolvedCanvasWidth = canvasW,
                 resolvedCanvasHeight = canvasH,
-                model = initialModel, imported = initialProfile.takeIf { initialModel == InstrumentModel.IMPORTED }, browserScreens = savedBrowserScreens(),
+                model = initialModel, outputScaleMode = savedScaleMode, imported = initialProfile.takeIf { initialModel == InstrumentModel.IMPORTED }, browserScreens = savedBrowserScreens(),
                 browserSound = settings.getBoolean("browser_sound", false),
                 showAllP2pDevices = settings.getBoolean("show_all_p2p_devices", false),
                 vehicleLabel = settings.getString("vehicle_label", "").orEmpty(),
@@ -577,8 +580,10 @@ class ProjectionService : Service() {
             defaultCarLifeResolutionMode(model)
         } else state.value.resolutionMode
         val (canvasW, canvasH) = resolvedCanvasFor(mode, model)
+        val nextScaleMode = outputScaleMode(model, imported)
+        preview.setScaleOverride(nextScaleMode.scale)
         mutableState.update {
-            it.copy(model = model, imported = imported, resolutionMode = mode, resolvedCanvasWidth = canvasW, resolvedCanvasHeight = canvasH,
+            it.copy(model = model, outputScaleMode = nextScaleMode, imported = imported, resolutionMode = mode, resolvedCanvasWidth = canvasW, resolvedCanvasHeight = canvasH,
                 peers = emptyList(), existingPeer = null, hotspot = null, connecting = false, connected = false,
                 lastReplyMs = 0, outputFailure = null, testFinished = false, connection = "仪表未连接", output = "投屏未开始")
         }
@@ -900,6 +905,24 @@ class ProjectionService : Service() {
         return dm.widthPixels.coerceAtLeast(1) to dm.heightPixels.coerceAtLeast(1)
     }
 
+    private fun outputScaleKey(model: InstrumentModel, imported: VehicleProfile? = state.value.imported) =
+        "output_scale_" + (if (model == InstrumentModel.IMPORTED) imported?.id else model.name)
+
+    internal fun outputScaleMode(
+        model: InstrumentModel = state.value.model,
+        imported: VehicleProfile? = state.value.imported,
+    ): OutputScaleMode {
+        val saved = settings.getString(outputScaleKey(model, imported), null)
+        return OutputScaleMode.entries.find { it.name == saved } ?: OutputScaleMode.AUTO
+    }
+
+    internal fun selectOutputScaleMode(mode: OutputScaleMode) {
+        if (!state.value.model.isInstrument) return
+        settings.edit().putString(outputScaleKey(state.value.model), mode.name).apply()
+        preview.setScaleOverride(mode.scale)
+        mutableState.update { it.copy(outputScaleMode = mode) }
+    }
+
     internal fun displayArea(model: InstrumentModel) =
         (state.value.imported?.profile?.takeIf { model == InstrumentModel.IMPORTED } ?: requireNotNull(model.profile)).let { profile ->
             val saved = settings.getString("output_area_" + (if (model == InstrumentModel.IMPORTED) state.value.imported?.id else model.name), null)
@@ -1200,10 +1223,12 @@ class ProjectionService : Service() {
         } else null
         keepRunning()
         lateinit var session: InstrumentOutput
-        val profile = if (model == InstrumentModel.NINEBOT_FIVE) {
+        val baseProfile = if (model == InstrumentModel.NINEBOT_FIVE) {
             StreamProfile(preset.width(), preset.height(), settings.fps.coerceAtMost(30),
                 preset.bitrate(), 0, StreamProfile.Scale.FIT)
         } else preset
+        preview.setScaleOverride(settings.outputScaleMode.scale)
+        val profile = settings.outputScaleMode.scale?.let { baseProfile.withScale(it) } ?: baseProfile
         var canvasW = profile.width()
         var canvasH = profile.height()
         var failed: String? = null

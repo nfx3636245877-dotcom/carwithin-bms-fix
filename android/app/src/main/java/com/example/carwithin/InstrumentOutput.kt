@@ -162,6 +162,12 @@ internal enum class InstrumentModel(val title: String, val profile: StreamProfil
         supportsPeer && !name.isNullOrBlank() && (showAll || matches(name))
 }
 
+internal enum class OutputScaleMode(val title: String, val note: String, val scale: StreamProfile.Scale?) {
+    AUTO("跟随车型", "默认 · 保持车型预设", null),
+    FIT("等比适应", "完整显示，比例不同留黑边", StreamProfile.Scale.FIT),
+    CROP("等比铺满", "消掉黑边，会裁切多余边缘", StreamProfile.Scale.CROP),
+}
+
 /** The decoder owns its input bitmap. Copy once only for an active instrument output. */
 internal class VideoPreview {
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -174,6 +180,15 @@ internal class VideoPreview {
     private var previewGeneration = 0L
     private var browserJpeg: Pair<Long, ByteArray>? = null
     private var batteryCard: BatteryCardFrame? = null
+    private var scaleOverride: StreamProfile.Scale? = null
+
+    @Synchronized
+    fun setScaleOverride(scale: StreamProfile.Scale?) {
+        if (scaleOverride == scale) return
+        scaleOverride = scale
+        serial++
+        frameObserver?.run()
+    }
 
     @Synchronized
     fun setBatteryCard(text: BatteryCardFrame) {
@@ -243,7 +258,8 @@ internal class VideoPreview {
                 val displayArea = displayArea.bounded(canvas.width, canvas.height)
                 val usableWidth = canvas.width - displayArea.left - displayArea.right
                 val usableHeight = canvas.height - displayArea.top - displayArea.bottom
-                val bounds = profile.rect(picture.width, picture.height, usableWidth, usableHeight)
+                val effectiveProfile = scaleOverride?.let { profile.withScale(it) } ?: profile
+                val bounds = effectiveProfile.rect(picture.width, picture.height, usableWidth, usableHeight)
                 area.set(displayArea.left + bounds[0], displayArea.top + bounds[1],
                     displayArea.left + bounds[2], displayArea.top + bounds[3])
                 canvas.drawColor(Color.BLACK)

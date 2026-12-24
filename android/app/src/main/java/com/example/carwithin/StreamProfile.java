@@ -65,6 +65,10 @@ public record StreamProfile(int width, int height, int fps, int bitrate, int rot
     public static StreamProfile easyConn(int width,int height,int fps,int bitrate,Transport variant) {
         return new StreamProfile(width,height,fps,bitrate,0,Scale.FIT,Codec.H264,80,variant);
     }
+    public StreamProfile withScale(Scale newScale) {
+        if (newScale == null || newScale == scale) return this;
+        return new StreamProfile(width, height, fps, bitrate, rotation, newScale, codec, jpegQuality, transport, qj550Es);
+    }
     boolean rc401(){return transport==Transport.RC401_TCP;}
     boolean hondaWake(){return transport==Transport.NS150LA_TCP || transport==Transport.NS150GX_TCP;}
     boolean hondaTft(){return transport==Transport.NS125LA_TCP || transport==Transport.RT150E_TCP;}

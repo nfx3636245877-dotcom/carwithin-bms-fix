@@ -48,6 +48,20 @@ public class ProfileTest {
         StreamProfile p=new StreamProfile(800,480,10,1000000,0,StreamProfile.Scale.STRETCH);
         assertArrayEquals(new float[]{0,0,800,480},p.rect(640,960),.01f);
     }
+    @Test public void withScaleReplacesOnlyScaleAndSupportsNwf150Crop() {
+        StreamProfile fit=StreamProfile.easyConn(600,726,30,4000000,StreamProfile.Transport.NS150GX_TCP);
+        assertSame(fit,fit.withScale(null));
+        assertSame(fit,fit.withScale(StreamProfile.Scale.FIT));
+        StreamProfile crop=fit.withScale(StreamProfile.Scale.CROP);
+        assertEquals(StreamProfile.Scale.CROP,crop.scale());
+        assertEquals(600,crop.width());
+        assertEquals(726,crop.height());
+        assertEquals(30,crop.fps());
+        assertEquals(4000000,crop.bitrate());
+        assertEquals(StreamProfile.Transport.NS150GX_TCP,crop.transport());
+        assertArrayEquals(new float[]{0,193.19f,600,532.81f},fit.rect(848,480),.05f);
+        assertArrayEquals(new float[]{-341.3f,0,941.3f,726},crop.rect(848,480),.05f);
+    }
     @Test(expected=IllegalArgumentException.class) public void oddSizeRejected(){new StreamProfile(849,480,20,1500000,0,StreamProfile.Scale.FIT);}
     @Test(expected=IllegalArgumentException.class) public void excessivePixelsRejected(){new StreamProfile(1920,1920,20,1500000,0,StreamProfile.Scale.FIT);}
     @Test public void candidateHintDoesNotImplyIdentityOrResolution() {

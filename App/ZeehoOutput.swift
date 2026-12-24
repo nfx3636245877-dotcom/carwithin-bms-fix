@@ -270,6 +270,14 @@ final class ZeehoOutput {
 
         private var active: Bool { lock.withLock { !cancelled } }
 
+        private static func isPrivateLANIPv4(_ ip: String) -> Bool {
+            if ip.hasPrefix("172.20.10.") { return false }
+            if ip.hasPrefix("192.168.") || ip.hasPrefix("10.") { return true }
+            let parts = ip.split(separator: ".")
+            guard parts.count == 4, parts[0] == "172", let second = Int(parts[1]) else { return false }
+            return (16...31).contains(second)
+        }
+
         private static func currentWiFiIPv4() -> String? {
             var ifaddr: UnsafeMutablePointer<ifaddrs>?
             guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
@@ -293,7 +301,7 @@ final class ZeehoOutput {
             if let en0 = entries.first(where: { $0.interface == "en0" }) { return en0.address }
             let otherEn = entries.filter { $0.interface.hasPrefix("en") }
             if let lanEn = otherEn.first(where: { $0.address.hasPrefix("192.168.") }) { return lanEn.address }
-            if let anyEn = otherEn.first { return anyEn.address }
+            if let privateEn = otherEn.first(where: { isPrivateLANIPv4($0.address) }) { return privateEn.address }
             let excluded = ["pdp_ip", "utun", "ipsec", "ppp", "tun", "tap", "lo", "awdl", "llw", "anpi"]
             return entries.first { entry in
                 entry.address.hasPrefix("192.168.") && !excluded.contains(where: { entry.interface.hasPrefix($0) })

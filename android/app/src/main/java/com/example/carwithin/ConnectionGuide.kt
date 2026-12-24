@@ -59,7 +59,7 @@ internal val InstrumentModel.usage: String get() = buildString {
     if (supportsPeer) append("\n进入输出设置，点击「扫描 P2P 仪表」。扫描不到时，请检查附近设备权限、Wi-Fi 和系统定位开关。仅在核对设备地址后使用「显示全部 P2P 设备」。")
     if (supportsAp) append("\n使用「扫描 AP 仪表」查看附近热点。点名称进入系统 Wi-Fi，加入仪表热点后返回确认。不要选择家庭或办公网络。不同固件可用方式可能不同。")
     if (isInstrument) append("\n\n3　检查仪表\n连接后可先点「动态测试图」。仪表上图案持续变化，说明视频链路可用。点「停止测试」，回首页启动本机 CarLife。")
-    append("\n\n启动与切换\n启动后按车联组件提示操作，再回到 CarWithin。")
+    append("\n\n启动与切换\n启动后按车联组件提示操作，再回到 NFX car。")
     if (isInstrument) append("手机预览只表示已收到画面，仪表还需连接。若只有测试图能显示，请检查车联组件和授权。")
     append("切换输出前停止 CarLife 或动态测试。切换车型不会删除已保存的配对。")
     if (supportsVehicleBle) append("\n\n九号没有画面\n$pairingTip\n$PAIRING_STEPS")

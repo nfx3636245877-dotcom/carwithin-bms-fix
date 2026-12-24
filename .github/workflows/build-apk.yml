@@ -64,7 +64,9 @@ jobs:
           TAG="android-v${VERSION}-bms-fix"
           TITLE="NFX car Android ${TAG}（同步 CarWithin Android 1.2.1 + 毛玻璃 UI + 蚂蚁 BMS 修复）"
           APK_PATH="dist-android/${APK_NAME}"
-          NOTES="基于原项目 @xmz28 / xmz28/CarWithin Android 同步构建（${TAG} · Build 42）：
+          NOTES="基于原项目 @xmz28 / xmz28/CarWithin Android 同步构建（${TAG} · Build 43）：
+          - 清理 Android 端 `ZEEHO_AE3_PRO_TCP` 冗余死代码与重载（保留枚举占位兼容顺序）
+          - 统一通知栏、连接引导、更新安装弹窗等用户可见提示文案为 NFX car
           - 新增「极核 AE3 Pro 5 寸（实验）」档位（与 AE3 / AE3i 相同：1600×770 / 25 FPS / 6 Mbps，独立菜单入口）
           - 同步改名为 NFX car 并更换 3D 毛玻璃仪表图标
           - 升级苹果原生风格毛玻璃卡片 UI 与蓝紫环境微光背景（深浅色自适应）

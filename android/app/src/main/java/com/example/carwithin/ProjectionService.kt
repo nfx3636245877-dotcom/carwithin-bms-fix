@@ -1562,7 +1562,7 @@ class ProjectionService : Service() {
         val stop = PendingIntent.getService(this, 0, Intent(this, ProjectionService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_slideshow)
-            .setContentTitle("CarWithin")
+            .setContentTitle("NFX car")
             .setContentText("车联会话运行中")
             .setContentIntent(open)
             .setOngoing(true)
@@ -1753,7 +1753,7 @@ class ProjectionService : Service() {
                     if (autoOutput && !promptedForInstrument && !current.connected && !current.connecting &&
                         (!needsVehicleNavigation || vehicleNavigationReady)) {
                         promptedForInstrument = true
-                        val tip = if (current.model.p2pOnly) "回到 CarWithin 连接 P2P 仪表" else "回到 CarWithin 完成仪表连接"
+                        val tip = if (current.model.p2pOnly) "回到 NFX car 连接 P2P 仪表" else "回到 NFX car 完成仪表连接"
                         android.widget.Toast.makeText(this@ProjectionService, "手机已有画面，$tip", android.widget.Toast.LENGTH_LONG).show()
                     }
                         if (requested != (width to height)) record("宿主调整画布，实际使用 ${width}×${height}")

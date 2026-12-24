@@ -85,7 +85,7 @@ struct ReceiverConfiguration {
     var instrumentTouchEnabled = false
     /// Square PNG (≤ 192 px) for the car button on the CarPlay home screen; nil hides it.
     var oemIconPNG: Data?
-    var oemIconLabel = "CarWithin"
+    var oemIconLabel = "NFX car"
 
     /// Choices for "CarPlay 图标大小", as declared screen widths (OpenXPlay offers the same four).
     static let iconSizes: [(title: String, widthMM: Int)] = [(CWL("大"), 125), (CWL("默认"), 200), (CWL("较小"), 250), (CWL("最小"), 300)]
@@ -131,12 +131,21 @@ struct ReceiverConfiguration {
                 min(maxHeight, max(320, Int(height / 2) * 2)))
     }
 
+    private static func isPrivateLANIPv4(_ ip: String) -> Bool {
+        // Exclude iOS Personal Hotspot / USB tethering subnet.
+        if ip.hasPrefix("172.20.10.") { return false }
+        if ip.hasPrefix("192.168.") || ip.hasPrefix("10.") { return true }
+        let parts = ip.split(separator: ".")
+        guard parts.count == 4, parts[0] == "172", let second = Int(parts[1]) else { return false }
+        return (16...31).contains(second)
+    }
+
     static func wifiIPv4Entry() -> (interface: String, address: String)? {
         let entries = localIPv4Entries()
         if let en0 = entries.first(where: { $0.interface == "en0" }) { return en0 }
         let nonZeroEn = entries.filter { $0.interface.hasPrefix("en") }
         if let lanEn = nonZeroEn.first(where: { $0.address.hasPrefix("192.168.") }) { return lanEn }
-        if let anyEn = nonZeroEn.first { return anyEn }
+        if let privateEn = nonZeroEn.first(where: { isPrivateLANIPv4($0.address) }) { return privateEn }
         let excluded = ["pdp_ip", "utun", "ipsec", "ppp", "tun", "tap", "lo", "awdl", "llw", "anpi"]
         return entries.first { entry in
             entry.address.hasPrefix("192.168.") &&

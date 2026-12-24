@@ -65,7 +65,7 @@ internal fun UpdateInstallDialog(update: AndroidUpdates.Update, install: Boolean
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         waitingForPermission = false
         if (context.packageManager.canRequestPackageInstalls()) installRequested = true
-        else error = "请允许 CarWithin 安装应用，然后重试。已下载的 APK 可以继续使用。"
+        else error = "请允许 NFX car 安装应用，然后重试。已下载的 APK 可以继续使用。"
     }
 
     LaunchedEffect(update, attempt) {
@@ -99,7 +99,7 @@ internal fun UpdateInstallDialog(update: AndroidUpdates.Update, install: Boolean
                     Uri.fromParts("package", context.packageName, null))
                 if (runCatching { permission.launch(intent) }.isFailure) {
                     waitingForPermission = false
-                    error = "无法打开安装权限设置，请在系统设置中允许 CarWithin 安装应用。"
+                    error = "无法打开安装权限设置，请在系统设置中允许 NFX car 安装应用。"
                 }
             }
             else -> {
@@ -125,7 +125,7 @@ internal fun UpdateInstallDialog(update: AndroidUpdates.Update, install: Boolean
                     Text(if (progress == 100) "正在校验 APK…" else "已下载 $progress%")
                 } else {
                     Text(error ?: when {
-                        waitingForPermission -> "请在系统设置中允许 CarWithin 安装应用。"
+                        waitingForPermission -> "请在系统设置中允许 NFX car 安装应用。"
                         saving -> "正在保存 APK…"
                         saved -> "APK 已保存。"
                         install -> "APK 已校验，安装需在系统界面确认。"

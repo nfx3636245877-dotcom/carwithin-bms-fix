@@ -96,7 +96,9 @@ jobs:
 
           > 原仓库地址：https://github.com/xmz28/CarWithin · https://github.com/zyfzsi/NinebotDash
 
-          ### 本版亮点（`v1.0.2-bms-fix` · Build 46）
+          ### 本版亮点（`v1.0.2-bms-fix` · Build 47）
+          - **合入上游 PR #394（`d5774ba5`）修复网页模式 MSE 播放器缓冲边缘卡帧**：新增 `requestVideoFrameCallback` 真实出帧检测与 `bufferContains()` 区间校验，缓冲耗尽或停在边缘时可自动重启恢复；页面脚本版本升至 `1.0.5`，并清理英文页面及 `oemIconLabel` 默认文案残留。
+          - **收紧 iOS 非 `en0` Wi-Fi IPv4 回退规则**：跳过个人热点/USB 共享段 `172.20.10.x` 与非私有地址（如 `100.64–127.x`），仅在 `192.168.x.x` 或私有局域网段（`10.x` / `172.16–31.x`）内回退。
           - **新增「极核 AE3 Pro 5 寸（实验）」档位（iOS & Android 双端同步）**：
             - 与 **极核 AE3 / AE3i** 使用完全相同的 **`1600×770` · H.264** 参数（iOS 复用 `.zeehoAE3` / `bitrateScale = 2.5` / 画质优先编码；Android 复用 `StreamProfile.zeehoAe3()` `1600×770 / 25 FPS / 6 Mbps`），并在「极核」分类下提供独立菜单入口。
           - **修复 PXC 车型（含五羊本田 NWF150）锁屏/息屏后画面冻结与仪表断连（同步上游 CarWithin PR #393 / `43bedd88`）**：

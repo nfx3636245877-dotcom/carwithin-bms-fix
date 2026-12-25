@@ -1512,7 +1512,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         receiver.onInstrumentRecoveryExpired = { [weak self] instrument in
             guard let self, self.running,
                   (instrument == .cfmoto && self.outputMode.cfmoto) ||
-                  (instrument == .zeeho62 && self.outputMode == .zeeho) else { return }
+                  (instrument == .zeeho62 && self.outputMode == .zeeho) ||
+                  (instrument == .wuyangNWF150 && self.outputMode == .wuyangNWF150) else { return }
             self.stop(allowInstrumentAutoRestart: true)
         }
         bluetooth.onFailure = { [weak self] message in
@@ -3049,9 +3050,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
     private var supportsInstrumentAutoStart: Bool {
         outputMode.cfmoto || isZeehoAutoStartOutput || outputMode == .tailing ||
-            outputMode.ninebotMode != nil || outputMode == .shouqu
+            outputMode.ninebotMode != nil || outputMode == .shouqu || outputMode == .wuyangNWF150
     }
-    private func instrumentAutoStartEndpoint() -> (local: String, targets: [String], key: String, phoneType: PxcAutoStartProbe.PhoneType, ninebot: NinebotOutput.Mode?, shouqu: Bool)? {
+    private func instrumentAutoStartEndpoint() -> (local: String, targets: [String], key: String, phoneType: PxcAutoStartProbe.PhoneType, packageName: String?, ninebot: NinebotOutput.Mode?, shouqu: Bool)? {
         let ninebot = outputMode.ninebotMode
         let shouqu = outputMode == .shouqu
         guard supportsInstrumentAutoStart,
@@ -3060,7 +3061,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         switch outputMode {
         case .tailing: field = tailingAddressField
         case .ninebot, .ninebotSeven, .ninebot43: field = activeNinebotAddressField
-        case .shouqu: field = motorcycleAddressField
+        case .shouqu, .wuyangNWF150: field = motorcycleAddressField
         default: field = outputMode.cfmoto ? cfmotoAddressField : activeZeehoAddressField
         }
         let typed = field.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -3073,8 +3074,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             return nil
         }
         guard !targets.isEmpty else { return nil }
+        let probePhoneType: PxcAutoStartProbe.PhoneType = (outputMode.cfmoto || outputMode == .wuyangNWF150) ? .android : .iOS
+        let probePackage: String? = outputMode == .wuyangNWF150 ? "com.sundirohonda.app" : nil
         return (local, targets, "\(outputMode.rawValue):\(local):\(targets.joined(separator: ","))",
-                outputMode.cfmoto ? .android : .iOS, ninebot, shouqu)
+                probePhoneType, probePackage, ninebot, shouqu)
     }
     @objc private func instrumentAutoStartChanged(_ sender: UISwitch) {
         let enabled = sender.isOn
@@ -3145,6 +3148,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let text = zeehoStatus.text ?? ""
         return text.contains("正在投屏") || text.contains("仪表已连接")
     }
+    private var isInstrumentActivelyStreaming: Bool {
+        if isZeehoActivelyStreaming { return true }
+        guard running, outputMode == .wuyangNWF150 else { return false }
+        let text = motorcycleStatus.text ?? ""
+        return text.contains("正在投屏") || text.contains("仪表已连接")
+    }
     private func handleWiFiPathChange() {
         refreshNetworkAddresses()
         let previousIP = lastObservedWiFiIP
@@ -3195,7 +3204,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let work = DispatchWorkItem { [weak self] in
             guard let self, !BikeProximityWakeup.shared.isConnected else { return }
             guard self.running, self.supportsInstrumentAutoStart else { return }
-            if self.isZeehoActivelyStreaming, ReceiverConfiguration.wifiIPv4Address() != nil {
+            if self.isInstrumentActivelyStreaming, ReceiverConfiguration.wifiIPv4Address() != nil {
                 self.log("蓝牙暂时断开（\(name)），但仪表投屏仍在线，保持投屏不中断")
                 return
             }
@@ -3306,7 +3315,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 }
                 let hello = endpoint.shouqu ? (try? ShouquProtocol.hello) : nil
                 return PxcAutoStartProbe.verify(localIP: endpoint.local, targetIP: $0,
-                                                phoneType: endpoint.phoneType, hello: hello)
+                                                phoneType: endpoint.phoneType, packageName: endpoint.packageName, hello: hello)
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -3469,6 +3478,35 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             restartCarPlay(reason: reason, forPerformance: true)
         } else {
             scheduleScreenAdaptation()
+        }
+        if running, displayedVideo, modeControl.selectedSegmentIndex == 1,
+           outputMode != .airPlay, !waitingForNetwork, !restartingAutomatically,
+           instrumentSourceRecovery == nil, pendingRestartReason == nil {
+            let startSession = localStartupID
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self, self.running, self.displayedVideo,
+                      self.localStartupID == startSession,
+                      UIApplication.shared.applicationState == .active,
+                      !self.waitingForNetwork, !self.restartingAutomatically,
+                      self.instrumentSourceRecovery == nil else { return }
+                self.receiver.checkEventChannelHealthOnForeground { [weak self] health in
+                    guard let self, self.running, self.displayedVideo,
+                          self.localStartupID == startSession,
+                          UIApplication.shared.applicationState == .active,
+                          !self.waitingForNetwork, !self.restartingAutomatically else { return }
+                    switch health {
+                    case .healthy:
+                        break
+                    case .deadOnSameSubnet:
+                        self.log("回到前台时 CarPlay 事件通道已断开，正在自动恢复")
+                        self.restartCarPlay(reason: "回到前台时 CarPlay 事件通道已断开，正在自动恢复",
+                                            preservingBackgroundAudio: self.keepAlive.isRunning)
+                    case .deadOffSubnet:
+                        self.log("回到前台时 CarPlay 事件通道已断开且已离开原 Wi-Fi，已自动停止")
+                        self.stop(allowInstrumentAutoRestart: true)
+                    }
+                }
+            }
         }
     }
     @objc private func pictureInPictureTimingChanged() {

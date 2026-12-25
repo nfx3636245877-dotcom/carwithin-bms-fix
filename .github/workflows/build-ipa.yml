@@ -96,7 +96,12 @@ jobs:
 
           > 原仓库地址：https://github.com/xmz28/CarWithin · https://github.com/zyfzsi/NinebotDash
 
-          ### 本版亮点（`v1.0.2-bms-fix` · Build 49）
+          ### 本版亮点（`v1.0.2-bms-fix` · Build 50）
+          - **彻底修复五羊本田 NWF150 断连/回连后的僵尸卡死与 3 帧死循环问题**：
+            - 补齐 `wuyangNWF150` 的 3 分钟超时回调 `onGiveUp` → `expireInstrumentRecovery(.wuyangNWF150)`，超时后自动停止僵尸 CarPlay 会话（不再一直假显示「正在显示 CarPlay」导致只能手动开关恢复），并允许下次自动重连。
+            - 新增回到前台 CarPlay 事件通道健康检查：若回到前台时发现 CarPlay 事件通道已断开，仍在原仪表 Wi-Fi 网段则自动重建 CarPlay，已离开原 Wi-Fi 则自动清理停止。
+            - 优化 `CfmotoOutput` 重连退避策略：连续稳定发送 ≥ 15 帧后才清零 `retryAttempt` 与 3 分钟超时计时，避免 NWF150 仪表卡在 3 帧预缓冲时每 1.5 秒反复撞连死循环，改为正常 `1.5s → 3s → 5s` 退避给仪表释放连接时间。
+            - 为 `wuyangNWF150` 接入实验性仪表自动起投（`PxcAutoStartProbe` 使用 `com.sundirohonda.app` 探测 `10930`），并在蓝牙远离停投逻辑中保护在线投屏中的 NWF150 不受偶发蓝牙闪断影响。
           - **修复五羊本田 NWF150（及 `NS150GX` / `NWG150` / `NWZ150`）回连后卡在旧帧不动的问题**：
             - 当仪表超时重连且 CarPlay 事件通道已断开时，旧逻辑未清空缓存帧 `latest` 也未触发视频源重建，导致重复发送旧画面上千帧（`288` / `722` 字节静态 P 帧）。
             - 现为 `usesFreshVideoRecovery` 车型在重连后立即清空旧帧、等待新 IDR 并保持空响应保活；同时为 `NWF150` 接入 `watchVideoAfterReconnect` 与 `onStaleInstrumentSource`（若 3 秒内无新 CarPlay 画面则自动重启 CarPlay 恢复），并补齐无事件通道时的关键帧跳过诊断日志。

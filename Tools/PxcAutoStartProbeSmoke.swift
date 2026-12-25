@@ -1,8 +1,14 @@
 import Foundation
 
 func pxcAutoStartProbeSmoke() throws {
-    let cases: [(UInt32, Bool, Bool, PxcAutoStartProbe.PhoneType)] = [(0x70000011, true, true, .android), (0x70000011, true, true, .iOS), (0x70000011, false, false, .iOS), (0x10001, true, false, .android)]
-    for (command, status, expected, phoneType) in cases {
+    let cases: [(UInt32, Bool, Bool, PxcAutoStartProbe.PhoneType, String?)] = [
+        (0x70000011, true, true, .android, nil),
+        (0x70000011, true, true, .android, "com.sundirohonda.app"),
+        (0x70000011, true, true, .iOS, nil),
+        (0x70000011, false, false, .iOS, nil),
+        (0x10001, true, false, .android, nil)
+    ]
+    for (command, status, expected, phoneType, packageName) in cases {
         let listener = try TailingSocket.listening(localIP: "127.0.0.1", port: 0)
         let port = try listener.localPort
         let done = DispatchSemaphore(value: 0)
@@ -11,12 +17,14 @@ func pxcAutoStartProbeSmoke() throws {
             do {
                 let socket = try listener.accept(remoteIP: "127.0.0.1"); defer { socket.close() }
                 let request = try TailingProtocol.readControl { try socket.readExactly($0, timeout: 1) }
+                let obj = try TailingProtocol.object(request.payload)
                 guard request.command == 0x70000010,
-                      try TailingProtocol.object(request.payload)["phoneType"] as? String == phoneType.rawValue else { return }
+                      obj["phoneType"] as? String == phoneType.rawValue,
+                      packageName == nil || obj["packageName"] as? String == packageName else { return }
                 try socket.write(TailingProtocol.control(command, payload: TailingProtocol.json(["status": status])))
             } catch { }
         }
-        let result = PxcAutoStartProbe.verify(localIP: "127.0.0.1", targetIP: "127.0.0.1", port: port, phoneType: phoneType)
+        let result = PxcAutoStartProbe.verify(localIP: "127.0.0.1", targetIP: "127.0.0.1", port: port, phoneType: phoneType, packageName: packageName)
         precondition(result == expected)
         precondition(done.wait(timeout: .now() + 3) == .success)
         listener.close()

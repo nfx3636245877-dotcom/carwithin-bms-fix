@@ -271,6 +271,7 @@ final class CfmotoOutput {
                             break
                         }
                         var first = true
+                        var sentInConnection = 0
                         var reportedFirstWrite = false
                         var nextFrame = ProcessInfo.processInfo.systemUptime
                         let respondsToEveryPull = profile.pxcVariant.respondsToEveryPull
@@ -351,13 +352,15 @@ final class CfmotoOutput {
                                 }
                                 guard let recovered else { throw TailingError.timeout("等待 H.264 编码画面") }
                                 try conn.sendH264(recovered.data, keyframe: recovered.isKeyframe)
-                                retryAttempt = 0; disconnectedSince = nil
+                                sentInConnection += 1
+                                if sentInConnection >= 15 { retryAttempt = 0; disconnectedSince = nil }
                                 first = false
                                 if !reportedFirstWrite { reportVideoSubmitted() }
                                 continue
                             }
                             try conn.sendH264(result.data, keyframe: result.isKeyframe)
-                            retryAttempt = 0; disconnectedSince = nil
+                            sentInConnection += 1
+                            if sentInConnection >= 15 { retryAttempt = 0; disconnectedSince = nil }
                             first = false
                             if !reportedFirstWrite { reportVideoSubmitted() }
                         }

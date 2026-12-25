@@ -512,6 +512,8 @@ final class NativeReceiver {
                                 self.fail("春风 800MT-X 仪表持续连接失败超过 3 分钟，已停止 CarPlay")
                             }
                         }
+                    } else if profile == .wuyangNWF150 {
+                        onGiveUp = { [weak self] in self?.expireInstrumentRecovery(.wuyangNWF150, run: generation) }
                     } else {
                         onGiveUp = nil
                     }
@@ -916,6 +918,33 @@ final class NativeReceiver {
             self.sessions.values.forEach { $0.media?.setNightMode(night) }
         }
     }
+    enum ForegroundEventChannelState {
+        case healthy
+        case deadOnSameSubnet
+        case deadOffSubnet
+    }
+
+    func checkEventChannelHealthOnForeground(completion: @escaping (ForegroundEventChannelState) -> Void) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let healthy = self.sessions.values.contains { $0.media?.hasEventChannel == true }
+            if healthy {
+                DispatchQueue.main.async { completion(.healthy) }
+                return
+            }
+            let currentWiFi = ReceiverConfiguration.wifiIPv4Address()
+            let initialAddress = self.activeConfiguration?.address ?? ""
+            let onSameSubnet: Bool
+            if let currentWiFi, !initialAddress.isEmpty {
+                onSameSubnet = currentWiFi == initialAddress ||
+                    TailingDiscovery.isOnSameSubnet(localIP: currentWiFi, peerIP: initialAddress)
+            } else {
+                onSameSubnet = false
+            }
+            DispatchQueue.main.async { completion(onSameSubnet ? .deadOnSameSubnet : .deadOffSubnet) }
+        }
+    }
+
     /// Thread-safe entry for decoders (local display, browser viewers) that need a fresh keyframe.
     func requestKeyFrame(reason: String) {
         queue.async { [weak self] in

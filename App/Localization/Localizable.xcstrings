@@ -38589,25 +38589,25 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bluetooth access was denied. Enable Bluetooth access for TDS Car Kit in the system privacy settings."
+            "value": "Bluetooth access was denied. Enable Bluetooth access for NFX car in the system privacy settings."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "蓝牙权限被拒绝。请在系统隐私设置中为 TDS Car Kit 开启蓝牙权限。"
+            "value": "蓝牙权限被拒绝。请在系统隐私设置中为 NFX car 开启蓝牙权限。"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Accesso Bluetooth negato. Consenti il Bluetooth a TDS Car Kit nelle impostazioni di privacy di sistema."
+            "value": "Accesso Bluetooth negato. Consenti il Bluetooth a NFX car nelle impostazioni di privacy di sistema."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "藍牙權限被拒絕。請在系統隱私設置中為 TDS Car Kit 開啟藍牙權限。"
+            "value": "藍牙權限被拒絕。請在系統隱私設置中為 NFX car 開啟藍牙權限。"
           }
         }
       }

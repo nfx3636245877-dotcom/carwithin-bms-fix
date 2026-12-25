@@ -96,7 +96,11 @@ jobs:
 
           > 原仓库地址：https://github.com/xmz28/CarWithin · https://github.com/zyfzsi/NinebotDash
 
-          ### 本版亮点（`v1.0.2-bms-fix` · Build 50）
+          ### 本版亮点（`v1.0.2-bms-fix` · Build 51）
+          - **彻底清理 iOS 端所有用户可见的旧品牌导出文件名与日志文案**：
+            - 诊断日志导出改为 `NFX-car-diagnostics.txt` 与 `NFX-car-YYYY-MM-DD.txt`（兼容读取/清理旧版 `CarWithin-YYYY-MM-DD.txt`）。
+            - BMS 统计/电压/骑行记录导出改为 `NFX-car-bms-*.json/csv`，HTTPS 证书下载名与配置页标题改为 `NFX-car-HTTPS.crt` / `NFX car HTTPS`。
+            - 默认设备名称及本地网络、蓝牙权限、CarLink 建链、Live Activity 诊断日志与多语言词条中的剩余旧名（`CarWithin` / `TDS Car Kit`）统一修正为 `NFX car`（保留 GPL-3.0 开源署名与仓库链接）。
           - **彻底修复五羊本田 NWF150 断连/回连后的僵尸卡死与 3 帧死循环问题**：
             - 补齐 `wuyangNWF150` 的 3 分钟超时回调 `onGiveUp` → `expireInstrumentRecovery(.wuyangNWF150)`，超时后自动停止僵尸 CarPlay 会话（不再一直假显示「正在显示 CarPlay」导致只能手动开关恢复），并允许下次自动重连。
             - 新增回到前台 CarPlay 事件通道健康检查：若回到前台时发现 CarPlay 事件通道已断开，仍在原仪表 Wi-Fi 网段则自动重建 CarPlay，已离开原 Wi-Fi 则自动清理停止。

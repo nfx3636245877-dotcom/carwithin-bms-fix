@@ -3,7 +3,7 @@ import Darwin
 import Security
 
 struct ReceiverConfiguration {
-    var name = "CarWithin"
+    var name = "NFX car"
     static let discoveryType = "_tds-carkit._tcp."
     var address: String
     var ssid: String

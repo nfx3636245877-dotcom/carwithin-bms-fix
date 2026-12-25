@@ -863,7 +863,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 projectionActivity = try Activity.request(attributes: attributes, content: content)
                 projectionLastPhase = phase
             } catch {
-                log("CarWithin Live Activity: " + error.localizedDescription)
+                log("NFX car Live Activity: " + error.localizedDescription)
                 projectionLastPhase = phase
             }
         }

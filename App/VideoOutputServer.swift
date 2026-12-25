@@ -404,7 +404,7 @@ final class VideoOutputServer {
         default: content = ("text/html; charset=utf-8", LocalTLSIdentity.setupPage(root: root, port: port))
         }
         sendHTTP(status: "200 OK", contentType: content.0, body: content.1, to: client.connection,
-                 attachment: path == "/carwithin.crt" ? "CarWithin-HTTPS.crt" : nil) { [weak self, weak client] in
+                 attachment: path == "/carwithin.crt" ? "NFX-car-HTTPS.crt" : nil) { [weak self, weak client] in
             guard let self, let client else { return }; self.close(client, reason: nil)
         }
     }

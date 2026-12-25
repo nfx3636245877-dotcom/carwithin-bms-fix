@@ -241,7 +241,7 @@ extension LocalTLSIdentity {
         let configuration: [String: Any] = [
             "PayloadType": "Configuration", "PayloadVersion": 1,
             "PayloadUUID": UUID().uuidString, "PayloadIdentifier": identifier,
-            "PayloadDisplayName": "CarWithin HTTPS", "PayloadContent": [certificate]
+            "PayloadDisplayName": "NFX car HTTPS", "PayloadContent": [certificate]
         ]
         return try PropertyListSerialization.data(fromPropertyList: configuration, format: .xml, options: 0)
     }
@@ -249,7 +249,7 @@ extension LocalTLSIdentity {
     static func setupPage(root: Data, port: UInt16) -> Data {
         Data("""
         <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>CarWithin HTTPS</title><style>
+        <title>NFX car HTTPS</title><style>
         :root{color-scheme:light dark}body{max-width:40rem;margin:3rem auto;padding:0 1rem;font:16px/1.6 system-ui}
         code{overflow-wrap:anywhere}li{margin:.75rem 0}
         </style>

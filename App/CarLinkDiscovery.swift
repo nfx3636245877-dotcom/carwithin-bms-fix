@@ -280,7 +280,7 @@ final class CarLinkDiscovery: NSObject, ObservableObject {
     var report: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "未知"
-        return (["CarWithin 车机建链 \(version) (\(build))", "状态：\(status)",
+        return (["NFX car 车机建链 \(version) (\(build))", "状态：\(status)",
           "系统：\(ProcessInfo.processInfo.operatingSystemVersionString)",
           "扫描=\(scanning)，连接处理中=\(busy)，蓝牙可用=\(bluetoothReady)，候选数=\(devices.count)",
           "本记录只包含 BLE/GATT 和网络引导；CarPlay 与媒体会话状态以主界面为准。"] + events)

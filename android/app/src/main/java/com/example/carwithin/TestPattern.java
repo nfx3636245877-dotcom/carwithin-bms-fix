@@ -13,7 +13,7 @@ public final class TestPattern {
             paint.setColor(COLORS[i]);canvas.drawRect(i*WIDTH/7f,0,(i+1)*WIDTH/7f,130,paint);
         }
         paint.setColor(Color.WHITE);paint.setTypeface(Typeface.create(Typeface.MONOSPACE,Typeface.BOLD));
-        paint.setTextSize(43);canvas.drawText("CARWITHIN",32,204,paint);
+        paint.setTextSize(43);canvas.drawText("NFX CAR",32,204,paint);
         paint.setTextSize(25);canvas.drawText("H.264  |  TARGET "+fps+" FPS",32,254,paint);
         paint.setTextSize(33);canvas.drawText(String.format(Locale.US,"FRAME %06d  TIME %05.2fs",frame,frame/(double)fps),32,320,paint);
         paint.setColor(0xff29d5a1);float x=32+(frame*9)%700;

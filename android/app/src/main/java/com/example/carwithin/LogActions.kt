@@ -45,14 +45,14 @@ internal fun LogActions(service: ProjectionService?, logs: List<String>) {
         Row {
             TextButton({
                 note = runCatching {
-                    val clip = ClipData.newPlainText("CarWithin", logForSharing(logs.joinToString("\n")))
+                    val clip = ClipData.newPlainText("NFX car", logForSharing(logs.joinToString("\n")))
                     clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
                     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
                     "已复制 " + logs.size + " 条日志"
                 }.getOrDefault("复制失败，请导出文件")
             },enabled = logs.isNotEmpty()) { Text("复制日志") }
             TextButton({
-                runCatching { export.launch("CarWithin-" + System.currentTimeMillis() + ".txt") }
+                runCatching { export.launch("NFX-car-" + System.currentTimeMillis() + ".txt") }
                     .onFailure { note = "无法打开文件选择器" }
             },enabled = !busy && service != null) { Text(if (busy) "导出中…" else "导出日志") }
         }

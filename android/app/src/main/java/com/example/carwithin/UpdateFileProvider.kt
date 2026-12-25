@@ -30,7 +30,7 @@ internal object AndroidUpdateInstaller {
             val cutoff = System.currentTimeMillis() - CACHE_LIFETIME_MS
             directory.listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
 
-            val temporary = File.createTempFile("carwithin-update-", ".apk", context.cacheDir)
+            val temporary = File.createTempFile("nfx-car-update-", ".apk", context.cacheDir)
             try {
                 val connection = URL(update.download).openConnection() as HttpsURLConnection
                 try {

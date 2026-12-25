@@ -301,7 +301,7 @@ internal fun BatteryRideSettings(history: BatteryRideHistory, id: String?, devic
                 RideSummary(ride)
                 if (ride.points.isNotEmpty()) TextButton(onClick = {
                     export = ride.voltageCsv()
-                    saveCsv.launch("CarWithin-voltage-${ride.start}.csv")
+                    saveCsv.launch("NFX-car-voltage-${ride.start}.csv")
                 }) { Text("导出电压 CSV") }
                 if (!active) TextButton(onClick = { deleting = ride.start }) { Text("删除记录") }
             }

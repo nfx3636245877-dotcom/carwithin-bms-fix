@@ -492,7 +492,7 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit) {
             if (BuildConfig.DEBUG && intent.getBooleanExtra("show_update_preview", false)) {
                 intent.removeExtra("show_update_preview")
-                val release = AndroidUpdates.Release("android-v1.0.8", "CarWithin Android 1.0.8",
+                val release = AndroidUpdates.Release("android-v1.0.2", "NFX car Android 1.0.2",
                     "此弹窗用于预览自动更新界面。", "", 14_000_000L, true)
                 val update = AndroidUpdates.Update(release, "1.0.8", BuildConfig.VERSION_CODE + 1,
                     26, release.notes, "", 14_000_000L, "")
@@ -2077,7 +2077,7 @@ class MainActivity : ComponentActivity() {
             packageManager.getLaunchIntentForPackage("com.autonavi.minimap")
                 ?.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED) ?: return
         } else {
-            Intent(Intent.ACTION_VIEW, Uri.parse("androidamap://rootmap?sourceApplication=CarWithin"))
+            Intent(Intent.ACTION_VIEW, Uri.parse("androidamap://rootmap?sourceApplication=NFX-car"))
                 .setPackage("com.autonavi.minimap").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         if (amap.resolveActivity(packageManager) == null) return

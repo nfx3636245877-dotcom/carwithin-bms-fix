@@ -357,8 +357,8 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
                 let currentSel = self.selection
                 let desc = self.hotThemeStore.descriptor(for: currentSel)
                 let previewSize: DashboardScreenSize
-                if self.running, let active = self.cachedScreenProfile {
-                    previewSize = active.screenSize
+                if self.running, let activeSize = self.cachedScreenProfile?.screenSize {
+                    previewSize = activeSize
                 } else if !desc.compatibility.supportsAllScreens,
                           desc.compatibility.screens.count == 1,
                           let preferred = desc.compatibility.screens.first {
@@ -1161,12 +1161,15 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
             reloadThemes()
             onLog("正在解析并校验本地主题包：\(fileName)…")
             let engineRef = self.engine
-            Task.detached(priority: .userInitiated) { [weak self] in
-                do {
-                    let installed = try engineRef.installHotTheme(fromZipData: data, sourceURL: fileName)
-                    await MainActor.run {
-                        guard let self else { return }
-                        self.isImportingExternal = false
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let installResult = Result {
+                    try engineRef.installHotTheme(fromZipData: data, sourceURL: fileName)
+                }
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isImportingExternal = false
+                    switch installResult {
+                    case .success(let installed):
                         self.engine.selection = .hot(installed.installId)
                         self.reloadThemes()
                         self.onChanged()
@@ -1176,11 +1179,7 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
                             title: "本地主题导入成功",
                             message: "已安装并切换至「\(installed.manifest.name)」v\(installed.manifest.version)。"
                         )
-                    }
-                } catch {
-                    await MainActor.run {
-                        guard let self else { return }
-                        self.isImportingExternal = false
+                    case .failure(let error):
                         self.reloadThemes()
                         self.onLog("本地主题包导入失败：\(error.localizedDescription)")
                         self.presentAlertSafely(title: "本地主题导入失败", message: error.localizedDescription)

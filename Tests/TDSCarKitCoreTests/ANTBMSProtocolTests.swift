@@ -194,4 +194,22 @@ final class ANTBMSProtocolTests: XCTestCase {
         XCTAssertLessThanOrEqual(parser.bufferedByteCount, ANTBMSProtocol.maximumBufferedBytes)
         XCTAssertEqual(parser.append(recorded).count, 1)
     }
+
+    func testRememberedModernANTRetriesModernBeforeProbingLegacyAndFlushesPartialFrame() {
+        let session = BMSReadOnlyProtocol(family: .ant, preferredANTFormat: .modern)
+        let legacyRequest = Data([0xdb, 0xdb, 0, 0, 0, 0])
+        XCTAssertEqual(session.nextRequest(now: 0), ANTBMSProtocol.realtimeRequest)
+        // Truncated notification leaves partial bytes in the parser buffer.
+        XCTAssertTrue(session.append(recorded.prefix(40), now: 0.2).isEmpty)
+        XCTAssertNil(session.nextRequest(now: 1.5))
+        // After 2.0 s timeout, a remembered modern board retries modern instead of flipping to legacy.
+        XCTAssertEqual(session.nextRequest(now: 2.1), ANTBMSProtocol.realtimeRequest)
+        XCTAssertEqual(session.ant.bufferedByteCount, 0)
+        // Second miss also stays on modern before falling back to legacy on the third timeout.
+        XCTAssertEqual(session.nextRequest(now: 4.2), ANTBMSProtocol.realtimeRequest)
+        XCTAssertEqual(session.nextRequest(now: 6.3), legacyRequest)
+        // A valid modern response locks modern format and resumes 1 s steady polling.
+        XCTAssertEqual(session.append(recorded, now: 6.5).count, 1)
+        XCTAssertEqual(session.nextRequest(now: 7.5), ANTBMSProtocol.realtimeRequest)
+    }
 }

@@ -120,7 +120,7 @@ public struct ANTBMSSample: Equatable {
 public struct ANTBMSProtocol {
     public static let realtimeRequest = Data([0x7e, 0xa1, 0x01, 0, 0, 0xf5, 0x58, 0x62, 0xaa, 0x55])
     static let legacyRealtimeRequest = Data([0xdb, 0xdb, 0, 0, 0, 0])
-    public enum Format { case modern, legacy }
+    public enum Format: String { case modern, legacy }
     public private(set) var format: Format?
     public static let maximumBufferedBytes = 4096
     private var bytes: [UInt8] = []

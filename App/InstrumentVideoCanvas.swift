@@ -14,19 +14,18 @@ final class InstrumentVideoCanvas {
     private var bufferPool: CVPixelBufferPool?
     private var bufferPoolSize = (0, 0)
     private var scaledOverlay: CGImage?
-    private var scaledOverlaySourceID: ObjectIdentifier?
+    private var overlayGeneration: UInt64 = 0
+    private var scaledOverlayGeneration: UInt64 = 0
     private var scaledOverlaySize = (0, 0)
     private var cachedJPEG: Data?
     private var cachedQuality: Double?
     private var cachedBounds: CGRect?
 
     func setBMSOverlay(_ image: CGImage?, configuration: ANTBMSCardConfiguration) {
-        let nextID = image.map { ObjectIdentifier($0 as AnyObject) }
-        if nextID != scaledOverlaySourceID {
-            scaledOverlay = nil
-            scaledOverlaySourceID = nil
-            scaledOverlaySize = (0, 0)
-        }
+        overlayGeneration &+= 1
+        scaledOverlay = nil
+        scaledOverlayGeneration = 0
+        scaledOverlaySize = (0, 0)
         bmsImage = image
         bmsOverlay = image.map { CIImage(cgImage: $0) }
         bmsConfiguration = configuration
@@ -42,7 +41,7 @@ final class InstrumentVideoCanvas {
     /// Keep the source overlay and layout so a still map can be recomposed.
     func discardRenderCaches() {
         scaledOverlay = nil
-        scaledOverlaySourceID = nil
+        scaledOverlayGeneration = 0
         scaledOverlaySize = (0, 0)
         bufferPool = nil
         bufferPoolSize = (0, 0)
@@ -147,8 +146,7 @@ final class InstrumentVideoCanvas {
     }
 
     private func preparedOverlay(_ overlay: CGImage, width: Int, height: Int) -> CGImage? {
-        let sourceID = ObjectIdentifier(overlay as AnyObject)
-        if let scaledOverlay, scaledOverlaySourceID == sourceID, scaledOverlaySize == (width, height) {
+        if let scaledOverlay, scaledOverlayGeneration == overlayGeneration, scaledOverlaySize == (width, height) {
             return scaledOverlay
         }
         let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
@@ -165,7 +163,7 @@ final class InstrumentVideoCanvas {
         context.draw(overlay, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let created = context.makeImage() else { return nil }
         scaledOverlay = created
-        scaledOverlaySourceID = sourceID
+        scaledOverlayGeneration = overlayGeneration
         scaledOverlaySize = (width, height)
         return created
     }

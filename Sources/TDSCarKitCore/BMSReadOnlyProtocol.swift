@@ -8,7 +8,9 @@ public final class BMSReadOnlyProtocol {
     public internal(set) var error: String?
     public var onDiagnostic: ((String) -> Void)?
     public private(set) var ant = ANTBMSProtocol()
+    private let preferredANTFormat: ANTBMSProtocol.Format?
     private var antProbe: ANTBMSProtocol.Format = .modern
+    private var antPreferredMisses = 0
     private var dl: BMSDLSession?
     var buffer: [UInt8] = []
     var pending: Int?
@@ -73,6 +75,7 @@ public final class BMSReadOnlyProtocol {
     public init(family: BMSFamily, password: String? = nil, mac: String? = nil,
                 preferredANTFormat: ANTBMSProtocol.Format? = nil) {
         self.family = family
+        self.preferredANTFormat = preferredANTFormat
         if let preferredANTFormat { self.antProbe = preferredANTFormat }
         if family == .dl { dl = BMSDLSession() }
         if family == .lanbao, let password {
@@ -116,7 +119,8 @@ public final class BMSReadOnlyProtocol {
         return bytes + [bytes.reduce(0, &+)]
     }
     func timedOut(_ now: Double) {
-        guard let command = pending, now - sentAt >= 3,
+        let limit: Double = family == .ant ? 2.0 : 3.0
+        guard let command = pending, now - sentAt >= limit,
               !(family == .yanyang && !buffer.isEmpty && now - lastFragment < 3 && now - sentAt < 10) else { return }
         pending = nil; buffer.removeAll()
         error = "\(family.shortName) 读取超时"
@@ -124,7 +128,12 @@ public final class BMSReadOnlyProtocol {
         case .ant:
             ant.resetBuffer()
             if ant.format == nil {
-                antProbe = antProbe == .modern ? .legacy : .modern
+                if let preferred = preferredANTFormat, antProbe == preferred, antPreferredMisses < 2 {
+                    antPreferredMisses += 1
+                } else {
+                    antPreferredMisses = 0
+                    antProbe = antProbe == .modern ? .legacy : .modern
+                }
             }
         case .yanyang:
             if yyLayout == 0 {
@@ -212,6 +221,9 @@ public final class BMSReadOnlyProtocol {
         }
         guard Self.permits(Data(bytes), family: family) else { halted = true; error = "只读命令校验失败"; return nil }
         pending = command; sentAt = now; nextAt = now + (family == .ant ? 1 : 0.3)
+        if family == .ant {
+            ant.resetBuffer()
+        }
         let keepJbdFragment = family == .jbd && !(1...4).contains(authStage)
             && buffer.first == 0xdd && buffer.count < 262 && now - lastFragment < 0.8
         if !keepJbdFragment {

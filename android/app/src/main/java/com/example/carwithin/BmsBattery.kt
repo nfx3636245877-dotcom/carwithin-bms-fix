@@ -212,11 +212,21 @@ internal class BmsBattery(
     private var lastReadingValue: BmsReading? = null
     private var hadOverlayReading = false
     private var lastValidAt = 0L
-    private var antUsedNoResponse = false
-    private val antForceWriteDefault = mutableSetOf<String>()
+    private val antFallbackNoResponse = mutableSetOf<String>()
     private var jkVersion = 0
     private val timeout = Runnable { disconnect("连接或订阅超时") }
     private val scanLimit = Runnable { stopScan() }
+    private val staleExpiry = Runnable {
+        if (gatt == null && lastReadingValue != null &&
+            SystemClock.elapsedRealtime() - lastReading >= 10_000L
+        ) {
+            lastReading = 0L
+            lastReadingValue = null
+            hadOverlayReading = false
+            mutable.value = mutable.value.copy(reading = null)
+            overlay(null)
+        }
+    }
     private val poll = object : Runnable {
         override fun run() {
             val connection = gatt ?: return
@@ -225,31 +235,30 @@ internal class BmsBattery(
             val now = SystemClock.elapsedRealtime()
             if (kind == ReadOnlyBms.ANT) {
                 val referenceAt = if (lastValidAt > 0L) lastValidAt else subscribedAt
-                if (referenceAt > 0L && now - referenceAt >= 15_000L) {
+                val limit = if (lastValidAt > 0L) 8_000L else 12_000L
+                if (referenceAt > 0L && now - referenceAt >= limit) {
                     val address = connection.device.address
-                    if (lastValidAt == 0L && antUsedNoResponse &&
-                        target.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0 &&
-                        address !in antForceWriteDefault
+                    if (lastValidAt == 0L &&
+                        target.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0 &&
+                        address !in antFallbackNoResponse
                     ) {
-                        antForceWriteDefault.add(address)
-                        antUsedNoResponse = false
+                        antFallbackNoResponse.add(address)
                         subscribedAt = now
                         buffer = ByteArray(0)
                     } else {
                         buffer = ByteArray(0)
                         disconnect(
                             if (lastValidAt > 0L) "蚂蚁 BMS 实时数据中断，正在重连" else "蚂蚁 BMS 读取超时，正在重连",
-                            preserveAntSample = true,
+                            preserveAntSample = false,
                         )
                         return
                     }
                 }
             }
             val type = if (kind == ReadOnlyBms.ANT &&
-                target.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0 &&
-                connection.device.address !in antForceWriteDefault
+                connection.device.address in antFallbackNoResponse &&
+                target.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0
             ) {
-                antUsedNoResponse = true
                 BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
             } else if (target.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) {
                 BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
@@ -266,12 +275,15 @@ internal class BmsBattery(
                 disconnect("只读协议初始化失败：${failure.message.orEmpty()}")
                 return
             }
-            if (request != null) runCatching {
-                if (android.os.Build.VERSION.SDK_INT >= 33) connection.writeCharacteristic(target, request, type)
-                else {
-                    target.writeType = type
-                    target.value = request
-                    connection.writeCharacteristic(target)
+            if (request != null) {
+                if (kind == ReadOnlyBms.ANT) buffer = ByteArray(0)
+                runCatching {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) connection.writeCharacteristic(target, request, type)
+                    else {
+                        target.writeType = type
+                        target.value = request
+                        connection.writeCharacteristic(target)
+                    }
                 }
             }
             if (kind == ReadOnlyBms.LUXING && subscribedAt != 0L &&
@@ -279,7 +291,7 @@ internal class BmsBattery(
                 disconnect("陆行读数超时，等待重新扫描")
                 return
             }
-            val staleLimit = if (kind == ReadOnlyBms.ANT) 45_000L else 8_000L
+            val staleLimit = if (kind == ReadOnlyBms.ANT) 10_000L else 8_000L
             if (lastReading == 0L || now - lastReading >= staleLimit) {
                 lastReadingValue = null
                 hadOverlayReading = false
@@ -391,7 +403,7 @@ internal class BmsBattery(
         val keepExistingAnt = selection.protocol == ReadOnlyBms.ANT &&
             selection.device.address == mutable.value.address &&
             lastReadingValue != null &&
-            SystemClock.elapsedRealtime() - lastReading < 45_000L
+            SystemClock.elapsedRealtime() - lastReading < 10_000L
         disconnect("", preserveAntSample = keepExistingAnt)
         protocol = selection.protocol
         session = try {
@@ -418,7 +430,9 @@ internal class BmsBattery(
         override fun onConnectionStateChange(link: BluetoothGatt, status: Int, state: Int) {
             main.post {
                 if (link !== gatt) return@post
-                if (status != BluetoothGatt.GATT_SUCCESS || state == BluetoothProfile.STATE_DISCONNECTED) disconnect("蓝牙连接已断开（$status）")
+                if (status != BluetoothGatt.GATT_SUCCESS || state == BluetoothProfile.STATE_DISCONNECTED) {
+                    disconnect("蓝牙连接已断开（$status）", preserveAntSample = protocol == ReadOnlyBms.ANT)
+                }
                 else if (state == BluetoothProfile.STATE_CONNECTED) {
                     if (protocol == ReadOnlyBms.DL) {
                         if (!link.requestMtu(185)) disconnect("电岭需要更大的蓝牙 MTU")
@@ -470,8 +484,20 @@ internal class BmsBattery(
                     main.removeCallbacks(timeout)
                     subscribedAt = SystemClock.elapsedRealtime()
                     lastValidAt = 0L
-                    antUsedNoResponse = false
                     mutable.value = mutable.value.copy(status = "等待读数")
+                    poll.run()
+                }
+            }
+        }
+        override fun onCharacteristicWrite(link: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            main.post {
+                if (link !== gatt || characteristic !== write || status == BluetoothGatt.GATT_SUCCESS) return@post
+                if (protocol == ReadOnlyBms.ANT &&
+                    characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0 &&
+                    antFallbackNoResponse.add(link.device.address)
+                ) {
+                    buffer = ByteArray(0)
+                    main.removeCallbacks(poll)
                     poll.run()
                 }
             }
@@ -538,11 +564,11 @@ internal class BmsBattery(
 
     private fun publish(reading: BmsReading) {
         val now = SystemClock.elapsedRealtime()
+        main.removeCallbacks(staleExpiry)
         lastReading = now
         lastValidAt = now
         lastReadingValue = reading
         hadOverlayReading = true
-        antUsedNoResponse = false
         mutable.value = mutable.value.copy(reading = reading, status = "只读连接")
         overlay(reading)
     }
@@ -550,11 +576,13 @@ internal class BmsBattery(
     fun disconnect(message: String = "", preserveAntSample: Boolean = false) {
         if (rediscovery != null) stopScan()
         val retryAnt = message.isNotEmpty() && protocol in setOf(ReadOnlyBms.ANT, ReadOnlyBms.LUXING)
-        val keepSample = (preserveAntSample || (message.isNotEmpty() && protocol == ReadOnlyBms.ANT)) &&
+        val ageMs = SystemClock.elapsedRealtime() - lastReading
+        val keepSample = preserveAntSample && protocol == ReadOnlyBms.ANT &&
             lastReadingValue != null &&
-            SystemClock.elapsedRealtime() - lastReading < 45_000L
+            ageMs in 0L until 10_000L
         main.removeCallbacks(timeout)
         main.removeCallbacks(poll)
+        main.removeCallbacks(staleExpiry)
         val previous = gatt
         gatt = null
         runCatching { previous?.close() }
@@ -570,10 +598,11 @@ internal class BmsBattery(
         buffer = ByteArray(0)
         subscribedAt = 0L
         lastValidAt = 0L
-        antUsedNoResponse = false
         if (!keepSample) {
             lastReading = 0
             lastReadingValue = null
+        } else {
+            main.postDelayed(staleExpiry, (10_000L - ageMs).coerceAtLeast(100L))
         }
         subscribedAt = 0
         jkVersion = 0

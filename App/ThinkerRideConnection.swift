@@ -20,11 +20,28 @@ final class ThinkerRideConnection: @unchecked Sendable {
         guard !closed else { sock.close(); throw TailingError.closed }
         resources.append(sock); return sock
     }
+    // ThinkerRide shares inbound ports with the 24-year Kove output. Wait briefly if the previous socket is still closing.
+    private func bindAfterHandoff(localIP: String, port: UInt16) throws -> TailingSocket {
+        var delay: TimeInterval = 0.25
+        let deadline = ProcessInfo.processInfo.systemUptime + 65
+        while true {
+            do { return try TailingSocket.listening(localIP: localIP, port: port) }
+            catch TailingError.system(_, EADDRINUSE) where ProcessInfo.processInfo.systemUptime + delay <= deadline {
+                if delay == 0.25 { log("ThinkerRide 等待释放 TCP\(port)，将重试监听") }
+                condition.lock()
+                defer { condition.unlock() }
+                try checkLocked()
+                _ = condition.wait(until: Date().addingTimeInterval(delay))
+                try checkLocked()
+                delay = min(delay * 2, 3)
+            }
+        }
+    }
     func start(local: String, target: String, device: UUID) throws -> (Int, Int) {
         do {
             // All listeners must be ready before BLE mirror-start makes the dash dial in.
             for port: UInt16 in [17818, 15457, 15456] {
-                let listener = try track(TailingSocket.listening(localIP: local, port: port))
+                let listener = try track(try bindAfterHandoff(localIP: local, port: port))
                 DispatchQueue.global(qos: .userInitiated).async { [self] in
                     do {
                         let socket = try track(listener.accept(remoteIP: target))

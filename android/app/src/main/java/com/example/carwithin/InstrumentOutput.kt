@@ -168,6 +168,9 @@ internal enum class OutputScaleMode(val title: String, val note: String, val sca
     CROP("等比铺满", "消掉黑边，会裁切多余边缘", StreamProfile.Scale.CROP),
 }
 
+internal fun resolveEffectiveProfile(baseProfile: StreamProfile, scaleOverride: StreamProfile.Scale?): StreamProfile =
+    scaleOverride?.let { baseProfile.withScale(it) } ?: baseProfile
+
 /** The decoder owns its input bitmap. Copy once only for an active instrument output. */
 internal class VideoPreview {
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -258,7 +261,7 @@ internal class VideoPreview {
                 val displayArea = displayArea.bounded(canvas.width, canvas.height)
                 val usableWidth = canvas.width - displayArea.left - displayArea.right
                 val usableHeight = canvas.height - displayArea.top - displayArea.bottom
-                val effectiveProfile = scaleOverride?.let { profile.withScale(it) } ?: profile
+                val effectiveProfile = resolveEffectiveProfile(profile, scaleOverride)
                 val bounds = effectiveProfile.rect(picture.width, picture.height, usableWidth, usableHeight)
                 area.set(displayArea.left + bounds[0], displayArea.top + bounds[1],
                     displayArea.left + bounds[2], displayArea.top + bounds[3])
@@ -306,8 +309,9 @@ internal class InstrumentOutput(
     onTransportLost: (String) -> Unit,
     imported: VehicleProfile? = null,
     onInput: (Boolean, ByteArray) -> Unit = { _, _ -> },
+    previewProfile: StreamProfile = profile,
 ) {
-    private val session = MirrorSession(context, route, null, false, profile, preview?.source(profile, displayArea), object : MirrorSession.Listener {
+    private val session = MirrorSession(context, route, null, false, profile, preview?.source(previewProfile, displayArea), object : MirrorSession.Listener {
         override fun log(message: String) {
             if (!message.startsWith("FPS：") && !message.startsWith("手机耗时") &&
                 !message.startsWith("新来源帧") && !message.startsWith("封包/发送") &&

@@ -11,7 +11,7 @@ trap 'rm -rf "$bms_test_dir"' EXIT
 mkdir -p "$bms_test_dir/Sources/TDSCarKitCore" "$bms_test_dir/Tests/TDSCarKitCoreTests"
 cp "$project_root/Sources/TDSCarKitCore/Localization.swift" "$bms_test_dir/Sources/TDSCarKitCore/"
 cp -R "$project_root/Sources/CTDSCarKitCrypto" "$bms_test_dir/Sources/"
-for name in BMSFamily BMSFieldCapabilities BMSExperience BMSReadOnlyProtocol BMSJBDJK BMSYanYang BMSLanbao BMSLuXing BMSTrialBoards BMSDL BMSXiaohaAdvertisement KeyframeRecovery; do
+for name in Binary VideoCodec AnnexB BMSFamily BMSFieldCapabilities BMSExperience BMSReadOnlyProtocol BMSJBDJK BMSYanYang BMSLanbao BMSLuXing BMSTrialBoards BMSDL BMSXiaohaAdvertisement KeyframeRecovery; do
     cp "$project_root/Sources/TDSCarKitCore/$name.swift" "$bms_test_dir/Sources/TDSCarKitCore/"
 done
 for name in MultibrandBMSTests BMSScanResultsTests BMSLuXingTests BMSTrialBoardsTests BMSRecordingCoverageTests BMSDLTests BMSCapacityTests BMSXiaohaTests KeyframeRecoveryTests; do

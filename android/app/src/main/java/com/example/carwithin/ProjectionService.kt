@@ -1228,7 +1228,7 @@ class ProjectionService : Service() {
                 preset.bitrate(), 0, StreamProfile.Scale.FIT)
         } else preset
         preview.setScaleOverride(settings.outputScaleMode.scale)
-        val profile = settings.outputScaleMode.scale?.let { baseProfile.withScale(it) } ?: baseProfile
+        val profile = baseProfile
         var canvasW = profile.width()
         var canvasH = profile.height()
         var failed: String? = null
@@ -1300,7 +1300,8 @@ class ProjectionService : Service() {
                                 return@receive null
                             val live = state.value
                             if (live.width <= 0 || live.height <= 0) return@receive null
-                            val r = profile.rect(live.width,live.height,
+                            val touchProfile = resolveEffectiveProfile(baseProfile, live.outputScaleMode.scale)
+                            val r = touchProfile.rect(live.width,live.height,
                                 canvasW-area.left-area.right,canvasH-area.top-area.bottom)
                             val u = (x-area.left-r[0]) / (r[2]-r[0])
                             val v = (y-area.top-r[1]) / (r[3]-r[1])

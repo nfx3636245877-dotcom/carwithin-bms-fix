@@ -64,7 +64,9 @@ jobs:
           TAG="android-v${VERSION}-bms-fix"
           TITLE="NFX car Android ${TAG}（同步 CarWithin Android 1.2.1 + 毛玻璃 UI + 蚂蚁 BMS 修复）"
           APK_PATH="dist-android/${APK_NAME}"
-          NOTES="基于原项目 @xmz28 / xmz28/CarWithin Android 同步构建（${TAG} · Build 45）：
+          NOTES="基于原项目 @xmz28 / xmz28/CarWithin Android 同步构建（${TAG} · Build 46）：
+          - 修复投屏中从「等比铺满 (CROP)」实时切回「跟随车型 (AUTO)」时未恢复车型预设缩放比例的问题（改用未覆盖的 baseProfile 作为实时缩放基准）
+          - 同步修复实时切换画面缩放后仪表触控回传坐标仍使用旧缩放比例的问题
           - 清理安卓端剩余用户可见 CarWithin 标识：导出日志改为 NFX-car-时间戳.txt、电压 CSV 改为 NFX-car-voltage-时间戳.csv、测试图案水印改为 NFX CAR、更新预览与临时包前缀同步为 NFX car
           - 新增按车型独立保存的「画面缩放」选项（跟随车型 / 等比适应 FIT / 等比铺满 CROP），支持投屏中实时切换；解决 NWF150 等竖屏仪表配合华为 4.2 / 百度 CarLife+ 横屏 848×480 输出时上下留黑边显小的问题
           - 清理 Android 端 ZEEHO_AE3_PRO_TCP 冗余死代码与重载（保留枚举占位兼容顺序）

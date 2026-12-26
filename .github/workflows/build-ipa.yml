@@ -90,13 +90,28 @@ jobs:
         run: |
           set -euo pipefail
           TAG="v${APP_VER}-bms-fix"
-          TITLE="NFX car ${TAG}（同步 CarWithin 1.2.2 + NinebotDash 1.7.2 + 嘉佰达计量模块/蚂蚁 BMS 修复）"
+          TITLE="NFX car ${TAG}（同步 CarWithin 1.3.0 + NinebotDash 1.7.2 + 嘉佰达计量模块/蚂蚁 BMS 修复）"
           cat <<'EOF' > /tmp/release-notes.md
           基于原作者 @xmz28 开源项目 [xmz28/CarWithin](https://github.com/xmz28/CarWithin)（GPL-3.0-or-later），并集成原作者 @Fancy 开源项目 [zyfzsi/NinebotDash](https://github.com/zyfzsi/NinebotDash) `v1.7.2`（GPL-3.0-only，保留完整 NOTICE 声明）的主题引擎、高清素材与 **主题市场热加载引擎**。
 
           > 原仓库地址：https://github.com/xmz28/CarWithin · https://github.com/zyfzsi/NinebotDash
 
-          ### 本版亮点（`v1.0.2-bms-fix` · Build 51）
+          ### 本版亮点（`v1.0.2-bms-fix` · Build 52）
+          - **同步上游 CarWithin `v1.3.0`（`c8d6aa0`）全系仪表后台冻帧与断网回连恢复修复（覆盖全部 69 套内置及自定义预设）**：
+            - **转入后台主动重建 VideoToolbox 编解码管线**：`CfmotoOutput`（含五羊本田 `NWF150` / `NS150GX` / `NWG150` / `NWZ150`、春风 5/6.2 寸 / `800MT-X` / `500SR` 等 PXC 机型）进入后台时主动失效前台编解码器、进入 0.5s 冷却并调度新 IDR，避免静态地图或后台切换后画面停在旧帧。
+            - **全系仪表统一网络恢复监控（`InstrumentLinkMonitor`）**：为所有 Wi-Fi 仪表预设（含五羊本田 `NWF150`、极核 `AE2/AE3/AE3 Pro/AE4i/AE5i/AE6/AE8/SE+`、春风、九号、张雪 `820R`、台铃、自定义 JSON 预设等）统一监测 Wi-Fi 失联/回连与仪表重新握手；若回连后 3 秒内本机 CarPlay 无新帧，自动重启 CarPlay 视频源恢复画面（同时保留 `NWF150` 专属 3 分钟超时退出与前台事件通道健康自愈）。
+            - **极核全系（`AE2/AE3/AE3 Pro/AE4i/AE5i/AE6/AE8/SE+`）补齐断线恢复回调**：在保持内部 2 秒自动重连及 `AE8 25款` 触控回传的同时，传输中断后清空旧帧并接入 3 分钟超时保护与回连新帧校验。
+            - **PXC / `500SR` / `ZXMOTO 820R` / 凯越 / 九号 4.3 寸 / 台铃 / ThinkerRide / 自定义协议全面加固**：
+              - `PxcConnection` 主动拉流通道对端 EOF 立即失败重连，并支持记录上次协商成功的端口加速回连（`500SR` 优先复用端口快速重试）；
+              - `EylinkOutput`（张雪 `820R`）修复线程安全与重连状态复位，确保新 TCP 通道重新协商 `MIRROR_START`/`OK` 且首帧必为 IDR，并接入回连校验；
+              - `Kove800XEYOutput` 引入 `H264OpeningFrame` 缓存分包的 SPS/PPS，保证首帧完整携带参数集 + IDR；`Kove24Connection` 改用 `forceCancel()` 避免旧监听阻塞；
+              - `NinebotOutput` 修复 4.3 寸模式 RTCP 超时后可仅凭 Wi-Fi 自动恢复；
+              - `TailingOutput` 接入 `CodecCooldownRecovery` 与代际校验避免旧 JPEG 帧覆盖；`DeclaredJPEGOutput` 补齐 1s/2s/4s/5s 退避重连与拉帧看门狗；`ThinkerRideConnection` 补齐交接端口 `EADDRINUSE` 绑定重试。
+            - **首帧丢失有限重试**：`PullStallWatchdog` 在尚未解码出首帧时按 `1s / 2s / 5s` 最多请求 5 次关键帧，且不消耗冷却期额度；补充完整单元测试并通过全部基线/BMS/极核冒烟验证。
+          - **保留全部 NFX car 定制与前序修复（Build 50–51）**：
+            - iOS 端全部导出文件名、证书、权限与日志品牌统一为 `NFX car`（保留 GPL-3.0 开源署名）；
+            - 保留 `NWF150` 连续 ≥15 帧防抖退避、3 分钟超时退出、实验自动起投（`com.sundirohonda.app`）与前台事件通道健康自愈；
+            - 保留 **极核 AE3 Pro 5 寸（实验）**、**AE8 25款 触控回传**、**NinebotDash `v1.7.2`** 主题市场热加载及仅保留 NFX 本人微信赞赏码与抖音（`56543000156`）。
           - **彻底清理 iOS 端所有用户可见的旧品牌导出文件名与日志文案**：
             - 诊断日志导出改为 `NFX-car-diagnostics.txt` 与 `NFX-car-YYYY-MM-DD.txt`（兼容读取/清理旧版 `CarWithin-YYYY-MM-DD.txt`）。
             - BMS 统计/电压/骑行记录导出改为 `NFX-car-bms-*.json/csv`，HTTPS 证书下载名与配置页标题改为 `NFX-car-HTTPS.crt` / `NFX car HTTPS`。

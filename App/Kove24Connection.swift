@@ -87,7 +87,9 @@ final class KoveConnection: NSObject, @unchecked Sendable {
             videoConnection = nil
             condition.broadcast()
             condition.unlock()
-            previous?.cancel()
+            // This is the obsolete video stream only. Do not drain queued H.264
+            // after stop. ThinkerRide immediately rebinds TCP 15456 on a preset switch.
+            previous?.forceCancel()
             central?.stopScan()
             bleHeartbeatTimer?.cancel(); bleHeartbeatTimer = nil
             sendMirror(active: false)

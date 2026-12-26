@@ -573,6 +573,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         var cfmoto: Bool { self == .cfmoto5 || self == .cfmoto62 }
         var eylink: Bool { self == .zxmoto820r }
         var isTailing: Bool { self == .tailing || self == .tailingSeven }
+        var recoveryInstrument: NativeReceiver.ReconnectingInstrument? {
+            guard usesInstrumentWiFi else { return nil }
+            if self == .wuyangNWF150 { return .wuyangNWF150 }
+            if ninebotMode != nil { return .ninebot }
+            if let zeehoProfile { return zeehoProfile == .zeeho62 ? .zeeho62 : .zeeho }
+            if cfmoto || self == .cfmoto800MTX || self == .cfmoto500SR { return .cfmoto }
+            return .other
+        }
         var usesInstrumentWiFi: Bool { motorcycleProfile != nil || cfmoto || eylink || isTailing || isZXMoto || zeehoProfile != nil || ninebotMode != nil }
     }
     private var airPlayStreamID: UUID?
@@ -618,6 +626,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var outputMode: HeadUnitOutput {
         let index = headUnitOutput.selectedSegmentIndex
         return HeadUnitOutput.menuOrder.indices.contains(index) ? HeadUnitOutput.menuOrder[index] : .browser
+    }
+    private var activeRecoveryInstrument: NativeReceiver.ReconnectingInstrument? {
+        importedVehicle != nil ? .other : outputMode.recoveryInstrument
     }
     /// 仪表自己出画面时，本机预览只是额外负担：离开 App 后暂停解码，也不再开画中画。
     private var pausesLocalPreviewWhenInactive: Bool { outputMode == .zeehoSEPlus || outputMode == .zeehoAE4i || outputMode == .zeehoAE5i || outputMode == .zeehoAE6 || outputMode == .zeehoAE3 || outputMode == .zeehoAE3Pro || outputMode == .zeehoAE8 }
@@ -1310,8 +1321,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             self.browserBackgroundRecovery = .ready
             self.log(CWL("浏览器回连后已恢复 CarPlay 视频源"))
         }
-        receiver.onFirstInstrumentVideo = { [weak self] in
-            guard let self, self.running, let instrument = self.instrumentSourceRecovery else { return }
+        receiver.onFirstInstrumentVideo = { [weak self] startup in
+            guard let self, self.running, self.localStartupID == startup, let instrument = self.instrumentSourceRecovery else { return }
             self.instrumentSourceRecovery = nil
             self.instrumentRecoveryDeferred = false
             if instrument == .ninebot {
@@ -1320,21 +1331,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 self.log("\(instrument.name)回连后已恢复 CarPlay 视频源")
             }
         }
-        receiver.onStaleInstrumentSource = { [weak self] instrument in
-            guard let self, self.running, self.instrumentSourceRecovery == nil else { return }
-            switch instrument {
-            case .ninebot:
-                guard self.outputMode.ninebotMode != nil else { return }
-            case .zeeho62:
-                guard self.outputMode == .zeeho else { return }
-            case .cfmoto:
-                guard self.outputMode.cfmoto else { return }
-            case .wuyangNWF150:
-                guard self.outputMode == .wuyangNWF150 else { return }
-            }
+        receiver.onStaleInstrumentSource = { [weak self] instrument, startup in
+            guard let self, self.running, self.localStartupID == startup, self.instrumentSourceRecovery == nil else { return }
+            guard self.activeRecoveryInstrument == instrument else { return }
             let reason = instrument == .ninebot
-                ? CWL("九号仪表已回连，正在恢复 CarPlay 视频源")
-                : "\(instrument.name)仪表已回连，正在恢复 CarPlay 视频源"
+                ? CWL("九号仪表网络已恢复，正在恢复 CarPlay 视频源")
+                : "\(instrument.name)仪表网络已恢复，正在恢复 CarPlay 视频源"
             if UIApplication.shared.applicationState == .active || self.keepAlive.isRunning {
                 self.instrumentSourceRecovery = instrument
                 self.restartCarPlay(reason: reason, preservingBackgroundAudio: self.keepAlive.isRunning, recoveringInstrument: instrument)
@@ -1512,7 +1514,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         receiver.onInstrumentRecoveryExpired = { [weak self] instrument in
             guard let self, self.running,
                   (instrument == .cfmoto && self.outputMode.cfmoto) ||
-                  (instrument == .zeeho62 && self.outputMode == .zeeho) ||
+                  ((instrument == .zeeho62 || instrument == .zeeho) && self.outputMode.zeehoProfile != nil) ||
                   (instrument == .wuyangNWF150 && self.outputMode == .wuyangNWF150) else { return }
             self.stop(allowInstrumentAutoRestart: true)
         }
@@ -2704,7 +2706,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                     self.ninebotVehicle?.retryNavigationForWiFiRecovery()
                 } : nil
             receiver.start(configuration: config, identity: identity, preferredViewer: primaryViewer,
-                           requestNinebotNavigation: requestNinebotNavigation)
+                           requestNinebotNavigation: requestNinebotNavigation,
+                           instrument: activeRecoveryInstrument, instrumentStartupID: startupID)
             customDashboardSize = (config.width, config.height)
             syncCustomDashboardPlayback()
             beginVehicleProjection()
@@ -3472,7 +3475,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         if running, keepAliveSwitch.isOn { keepAlive.start() }
         if instrumentRecoveryDeferred, let instrument = instrumentSourceRecovery {
             instrumentRecoveryDeferred = false
-            restartCarPlay(reason: "\(instrument.name)仪表已回连，正在恢复 CarPlay 视频源", recoveringInstrument: instrument)
+            restartCarPlay(reason: "\(instrument.name)仪表网络已恢复，正在恢复 CarPlay 视频源", recoveringInstrument: instrument)
         } else if let reason = pendingRestartReason {
             pendingRestartReason = nil
             restartCarPlay(reason: reason, forPerformance: true)

@@ -29,7 +29,8 @@ final class ZeehoOutput {
                videoMode: ZeehoVideoMode = .transcode, sourceSize: InstrumentFrameSize? = nil,
                phone: TailingPhoneInfo, onState: @escaping (String) -> Void,
                onLog: @escaping (String) -> Void, onInput: ((ZeehoInputEvent) -> Void)? = nil,
-               requestKeyframe: @escaping () -> Void) {
+               requestKeyframe: @escaping () -> Void,
+               onConnectionChanged: @escaping (Bool) -> Void = { _ in }) {
         stop()
         // 自动档按像素数放大码率（2048×968 是旧款 1024×480 的 4 倍，再留余量给文字边缘），
         // 手动档直接采用用户选的 Mbit/s；上限 24 Mbit/s 是为了压住帧率抖动。
@@ -49,7 +50,7 @@ final class ZeehoOutput {
         let overlay = bmsImage, configuration = bmsConfiguration
         queue.async {
             next.setBMSOverlay(overlay, configuration: configuration)
-            next.start()
+            next.start(onConnectionChanged: onConnectionChanged)
         }
     }
 
@@ -170,7 +171,7 @@ final class ZeehoOutput {
             }
         }
 
-        func start() {
+        func start(onConnectionChanged: @escaping (Bool) -> Void) {
             report(CWL("正在连接极核仪表…"))
             DispatchQueue.global(qos: .userInitiated).async { [self] in
                 var attempt = 0
@@ -187,6 +188,8 @@ final class ZeehoOutput {
                         currentConnection = next
                         queue.sync {
                             encoder?.invalidate(); encoder = nil
+                            latest = nil
+                            waitingForIDR = true
                             sentPicture = false
                             loggedSource = false
                         }
@@ -196,6 +199,7 @@ final class ZeehoOutput {
                         let size = try currentConnection.start()
                         guard active else { break }
                         attempt = 1
+                        onConnectionChanged(true)
                         report("仪表已连接 · \(size)，等待 CarPlay 画面…")
                         if isRelaying, sourceSize != size {
                             lock.withLock { usesRelay = false }
@@ -254,6 +258,9 @@ final class ZeehoOutput {
                         if active {
                             onLog("极核连接中断（\(error.localizedDescription)），2 秒后自动重连…")
                             report("极核正在自动重连…")
+                            if (error as? TailingError)?.isTransportInterruption == true {
+                                onConnectionChanged(false)
+                            }
                         }
                     }
                     currentConnection.close()

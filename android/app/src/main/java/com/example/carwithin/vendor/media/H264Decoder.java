@@ -27,6 +27,10 @@ public final class H264Decoder {
         void onBitmap(Bitmap bitmap);
 
         void onDecoderError(String message);
+
+        default void onInputTimeout() {
+            onDecoderError("解码器输入缓冲区超时");
+        }
     }
 
     private static final int COLOR_FormatYUV420Flexible = 0x7F420888;
@@ -39,7 +43,7 @@ public final class H264Decoder {
     private MediaCodec codec;
     private MediaCodec.BufferInfo bufferInfo;
     private boolean started;
-    private boolean released;
+    private volatile boolean released;
     private int width;
     private int height;
 
@@ -98,7 +102,7 @@ public final class H264Decoder {
     }
 
     /** 送一帧（access unit）进来解码。 */
-    public void feed(byte[] data, int offset, int length, long ptsUs, int fallbackWidth, int fallbackHeight) {
+    public synchronized void feed(byte[] data, int offset, int length, long ptsUs, int fallbackWidth, int fallbackHeight) {
         if (released || data == null || length <= 0) {
             return;
         }
@@ -111,7 +115,11 @@ public final class H264Decoder {
                     return;
                 }
             }
-            queue(data, offset, length, ptsUs);
+            if (!queue(data, offset, length, ptsUs)) {
+                release();
+                listener.onInputTimeout();
+                return;
+            }
             drain();
         } catch (Throwable t) {
             listener.onDecoderError("解码异常：" + t);
@@ -187,14 +195,13 @@ public final class H264Decoder {
 
     // ------------------------------------------------------------ 解码
 
-    private void queue(byte[] data, int off, int len, long ptsUs) {
-        int index = codec.dequeueInputBuffer(8000);
-        if (index < 0) {
+    private boolean queue(byte[] data, int off, int len, long ptsUs) {
+        // Some codecs need output buffers returned before another input slot becomes available.
+        long deadline = System.nanoTime() + 160_000_000L;
+        int index;
+        while ((index = codec.dequeueInputBuffer(8_000)) < 0) {
             drain();
-            index = codec.dequeueInputBuffer(40000);
-        }
-        if (index < 0) {
-            throw new IllegalStateException("解码器输入缓冲区超时");
+            if (System.nanoTime() >= deadline) return false;
         }
         ByteBuffer in = codec.getInputBuffer(index);
         if (in == null || in.capacity() < len) {
@@ -203,6 +210,7 @@ public final class H264Decoder {
         in.clear();
         in.put(data, off, len);
         codec.queueInputBuffer(index, 0, len, ptsUs, 0);
+        return true;
     }
 
     private void drain() {
@@ -382,7 +390,7 @@ public final class H264Decoder {
         return v < 0 ? 0 : (v > 255 ? 255 : v);
     }
 
-    public void release() {
+    public synchronized void release() {
         released = true;
         if (bitmap != null) {
             bitmap.recycle();

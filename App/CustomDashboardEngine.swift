@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Integrates NinebotDashCore v1.7.1 (https://github.com/zyfzsi/NinebotDash, GPL-3.0-only)
+// Integrates NinebotDashCore v1.7.2 (https://github.com/zyfzsi/NinebotDash, GPL-3.0-only)
 // including built-in themes + HotTheme marketplace into NFX car's H.264 instrument projection pipeline.
 import AVFoundation
 import CoreGraphics
@@ -13,10 +13,11 @@ import UIKit
 import UniformTypeIdentifiers
 import VideoToolbox
 
-/// Renders all built-in NinebotDash v1.7.1 themes + dynamically installed HotThemes
-/// (EVA NERV, RIDE DASH, EVA X1/X2, Kuromi Live2D, MiSport, etc.) at the active instrument
-/// resolution and hardware-encodes them into Annex-B H.264 frames for NativeReceiver.
+/// Renders all built-in NinebotDash v1.7.2 themes + dynamically installed HotThemes
+/// (WRC, JDM, LFA, NIGHTLINE G, EVA NERV, RIDE DASH, Kuromi, MiSport, plus direct GitHub/ZIP imports)
+/// at the active instrument resolution and hardware-encodes them into Annex-B H.264 frames for NativeReceiver.
 final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
+    static let ninebotDashCoreVersion = "1.7.2"
     private static let themeKey = "customDashboardNinebotTheme"
     private static let demoModeKey = "customDashboardDemoMode"
     private static let lowSpeedScaleKey = "customDashboardLowSpeedScale25"
@@ -206,6 +207,11 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    enum GitImportOutcome {
+        case installed(InstalledHotTheme, nodeName: String)
+        case monorepoSelection(source: ParsedGitSource, ref: String, subpaths: [String])
+    }
+
     func installMarketplaceTheme(_ entry: ThemeRegistryEntry) async throws -> InstalledHotTheme {
         let downloaded = try await registryClient.downloadTheme(from: entry)
         let installed = try hotThemeStore.installFromFileMap(
@@ -218,6 +224,45 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
             sourceRef: downloaded.sourceRef,
             commitSha: downloaded.commitSha,
             overrideInstallId: downloaded.overrideInstallId
+        )
+        renderQueue.async { [weak self] in
+            self?.renderer.evictHotThemeSprites(installId: installed.installId)
+            self?.stateLock.withLock { self?.forceNextKeyframe = true }
+        }
+        return installed
+    }
+
+    func installHotTheme(fromURL urlString: String, selectedSubpath: String? = nil) async throws -> GitImportOutcome {
+        let result = try await registryClient.importFromURL(urlString, selectedSubpath: selectedSubpath)
+        switch result {
+        case .package(let downloaded):
+            let installed = try hotThemeStore.installFromFileMap(
+                downloaded.files,
+                sourceKind: downloaded.sourceKind,
+                sourceURL: downloaded.sourceURL,
+                ownerSlug: downloaded.ownerSlug,
+                subpath: downloaded.subpath,
+                originSubpath: downloaded.originSubpath,
+                sourceRef: downloaded.sourceRef,
+                commitSha: downloaded.commitSha,
+                overrideInstallId: downloaded.overrideInstallId
+            )
+            renderQueue.async { [weak self] in
+                self?.renderer.evictHotThemeSprites(installId: installed.installId)
+                self?.stateLock.withLock { self?.forceNextKeyframe = true }
+            }
+            return .installed(installed, nodeName: downloaded.usedNodeName)
+        case .monorepoSelection(let source, let ref, let subpaths):
+            return .monorepoSelection(source: source, ref: ref, subpaths: subpaths)
+        }
+    }
+
+    func installHotTheme(fromZipData data: Data, sourceURL: String? = nil) throws -> InstalledHotTheme {
+        let installed = try hotThemeStore.installFromZipData(
+            data,
+            sourceKind: .zip,
+            sourceURL: sourceURL,
+            ownerSlug: "local"
         )
         renderQueue.async { [weak self] in
             self?.renderer.evictHotThemeSprites(installId: installed.installId)
@@ -310,7 +355,18 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
             }
             let uiImage: UIImage? = autoreleasepool {
                 let currentSel = self.selection
-                let profile = Self.makeScreenProfile(width: width, height: height)
+                let desc = self.hotThemeStore.descriptor(for: currentSel)
+                let previewSize: DashboardScreenSize
+                if self.running, let active = self.cachedScreenProfile {
+                    previewSize = active.screenSize
+                } else if !desc.compatibility.supportsAllScreens,
+                          desc.compatibility.screens.count == 1,
+                          let preferred = desc.compatibility.screens.first {
+                    previewSize = preferred
+                } else {
+                    previewSize = .sixTwoInch
+                }
+                let profile = Self.makeScreenProfile(width: width, height: height, screenSizeOverride: previewSize)
                 let snap = self.buildSnapshot(dt: 1.0 / 15.0, dashboardConnected: self.running, forceDemoIfIdle: true)
                 guard let pb = self.renderer.renderPixelBuffer(snapshot: snap, selection: currentSel, screenProfile: profile) else {
                     return nil
@@ -607,15 +663,42 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    private static func makeScreenProfile(width: Int, height: Int) -> DashScreenProfile {
-        DashScreenProfile(
-            id: "carwithin_\(width)x\(height)",
+    private static func makeScreenProfile(
+        width: Int,
+        height: Int,
+        screenSizeOverride: DashboardScreenSize? = nil
+    ) -> DashScreenProfile {
+        let screenSize: DashboardScreenSize
+        let inches: Double
+        if let override = screenSizeOverride {
+            screenSize = override
+            switch override {
+            case .fourThreeInch: inches = 4.3
+            case .fiveInch: inches = 5.0
+            case .sixTwoInch: inches = 6.2
+            case .sevenInch: inches = 7.0
+            }
+        } else if width <= 520 && height <= 320 {
+            screenSize = .fourThreeInch
+            inches = 4.3
+        } else if width <= 900 {
+            screenSize = .fiveInch
+            inches = 5.0
+        } else if width <= 1100 && height >= 560 {
+            screenSize = .sevenInch
+            inches = 7.0
+        } else {
+            screenSize = .sixTwoInch
+            inches = 6.2
+        }
+        return DashScreenProfile(
+            id: "nfx_\(width)x\(height)",
             displayName: "NFX car \(width)×\(height)",
             width: Double(width),
             height: Double(height),
-            physicalInches: width >= 1200 ? 8.0 : 6.2,
-            brand: .zeeho,
-            screenSize: .sixTwoInch,
+            physicalInches: inches,
+            brand: screenSize == .fiveInch || screenSize == .fourThreeInch ? .ninebot : .zeeho,
+            screenSize: screenSize,
             backingScale: 1.0
         )
     }
@@ -623,7 +706,20 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
 
 // MARK: - Native Theme Gallery + Online Marketplace Sheet
 
-final class CustomDashboardThemePickerViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, PHPickerViewControllerDelegate {
+final class CustomDashboardThemePickerViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
+    private static let communityShortcuts: [(title: String, subtitle: String, url: String)] = [
+        (
+            title: "武陵听雷 · 流光（极核 6.2 寸动态山水）",
+            subtitle: "GitHub 社区主题 · becomingtrue114514-sketch",
+            url: "https://github.com/becomingtrue114514-sketch/ninebotdash-theme-wuling-river"
+        ),
+        (
+            title: "复古单色液晶（5 寸段码 LCD · GPL-3.0）",
+            subtitle: "GitHub 社区主题 · @duckgagagaga-afk",
+            url: "https://github.com/duckgagagaga-afk/ninebotdash_theme_throwbackLCD"
+        )
+    ]
+
     private let engine: CustomDashboardEngine
     private let onChanged: () -> Void
     private let onLog: (String) -> Void
@@ -638,10 +734,30 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
     private let resetTripButton = UIButton(type: .system)
     private let marketStatusLabel = UILabel()
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+    private let marketRefreshControl = UIRefreshControl()
+    private lazy var refreshBarButton = UIBarButtonItem(
+        barButtonSystemItem: .refresh,
+        target: self,
+        action: #selector(retryMarketplaceTapped)
+    )
+    private lazy var doneBarButton = UIBarButtonItem(
+        barButtonSystemItem: .done,
+        target: self,
+        action: #selector(closeTapped)
+    )
+    private lazy var importBarButton = UIBarButtonItem(
+        title: "导入主题",
+        style: .plain,
+        target: self,
+        action: #selector(importThemeTapped)
+    )
 
     private var displayedDescriptors: [AnyThemeDescriptor] = []
     private var marketplaceEntries: [ThemeRegistryEntry] = []
+    private var marketplaceSourceBadge: String = ""
     private var marketplaceLoading = false
+    private var hasRefreshedMarketplaceThisSession = false
+    private var isImportingExternal = false
     private var marketplaceError: String?
     private var downloadingInstallIds: Set<String> = []
     private var dimApplyWorkItem: DispatchWorkItem?
@@ -659,7 +775,8 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
         super.viewDidLoad()
         title = "主题库与主题市场"
         view.backgroundColor = .systemGroupedBackground
-        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(closeTapped))
+        navigationItem.leftBarButtonItem = importBarButton
+        navigationItem.rightBarButtonItems = [doneBarButton, refreshBarButton]
 
         filterControl.selectedSegmentIndex = 0
         filterControl.addTarget(self, action: #selector(filterChanged), for: .valueChanged)
@@ -717,10 +834,12 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
 
         marketStatusLabel.font = .preferredFont(forTextStyle: .caption1)
         marketStatusLabel.textColor = .secondaryLabel
-        marketStatusLabel.numberOfLines = 2
+        marketStatusLabel.numberOfLines = 3
         marketStatusLabel.isHidden = true
         marketStatusLabel.isUserInteractionEnabled = true
         marketStatusLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(retryMarketplaceTapped)))
+
+        marketRefreshControl.addTarget(self, action: #selector(retryMarketplaceTapped), for: .valueChanged)
 
         let headerStack = UIStackView(arrangedSubviews: [previewImageView, filterControl, switchesRow, dimRow, actionRow, marketStatusLabel])
         headerStack.axis = .vertical
@@ -747,15 +866,41 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
 
         if let cached = engine.registryClient.loadCachedIndex() {
             marketplaceEntries = cached.themes
+            marketplaceSourceBadge = "本地缓存"
         }
         reloadThemes()
         refreshPreviewAndControls()
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        cancelPendingDimWork()
+    }
+
     private var isMarketplaceTab: Bool { filterControl.selectedSegmentIndex == 3 }
 
+    private func cancelPendingDimWork() {
+        dimApplyWorkItem?.cancel()
+        dimApplyWorkItem = nil
+    }
+
+    private func presentAlertSafely(title: String, message: String) {
+        guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
+        let ac = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        ac.addAction(UIAlertAction(title: "好", style: .default))
+        present(ac, animated: true)
+    }
+
+    private func updateVersionsMap() -> [String: String] {
+        guard !marketplaceEntries.isEmpty else { return [:] }
+        let index = ThemeRegistryIndex(themes: marketplaceEntries)
+        let updates = ThemeRegistryClient.availableUpdates(installed: engine.installedHotThemes, index: index)
+        return updates.mapValues(\.version)
+    }
+
     private func reloadThemes() {
-        let all = engine.hotThemeStore.allDescriptors()
+        let updates = updateVersionsMap()
+        let all = engine.hotThemeStore.allDescriptors(updateVersions: updates)
         let officialCount = all.filter { !$0.isHotLoaded && $0.tier == .official }.count
         let communityCount = all.filter { !$0.isHotLoaded && $0.tier == .community }.count
         let hotCount = all.filter { $0.isHotLoaded }.count
@@ -773,14 +918,37 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
             displayedDescriptors = all
         }
 
-        marketStatusLabel.isHidden = !isMarketplaceTab
-        if isMarketplaceTab {
+        importBarButton.isEnabled = !isImportingExternal
+        refreshBarButton.isEnabled = !marketplaceLoading && !isImportingExternal
+        navigationItem.rightBarButtonItems = isMarketplaceTab ? [doneBarButton, refreshBarButton] : [doneBarButton]
+        let hasRefreshControl = (tableView.refreshControl === marketRefreshControl)
+        if hasRefreshControl != isMarketplaceTab {
+            if !isMarketplaceTab, marketRefreshControl.isRefreshing {
+                marketRefreshControl.endRefreshing()
+            }
+            tableView.refreshControl = isMarketplaceTab ? marketRefreshControl : nil
+        }
+        if !marketplaceLoading, marketRefreshControl.isRefreshing {
+            marketRefreshControl.endRefreshing()
+        }
+
+        marketStatusLabel.isHidden = !isMarketplaceTab && !isImportingExternal
+        if isImportingExternal {
+            marketStatusLabel.text = "正在导入外部主题包，请稍候…"
+        } else if isMarketplaceTab {
             if marketplaceLoading {
-                marketStatusLabel.text = "正在拉取 NFX 在线主题市场…"
+                marketStatusLabel.text = marketplaceEntries.isEmpty
+                    ? "正在通过国内加速节点拉取在线主题市场…"
+                    : "正在刷新在线主题市场（当前显示 \(marketplaceEntries.count) 套缓存）…"
             } else if let err = marketplaceError {
-                marketStatusLabel.text = "拉取失败：\(err)（点此或切回重刷）"
+                marketStatusLabel.text = "刷新失败：\(err)（下拉或点右上角刷新重试）"
+            } else if marketplaceEntries.isEmpty {
+                marketStatusLabel.text = "暂未拉取到市场列表，下拉或点右上角刷新重试；也可点左上角「导入主题」加载 GitHub / ZIP 主题。"
             } else {
-                marketStatusLabel.text = "共 \(marketplaceEntries.count) 套在线热加载主题（EVA 终端 / 初号机 / 贰号机 / 库洛米 / MiSport 等），轻点即可一键下载并应用；左滑已安装项可卸载。"
+                let badge = marketplaceSourceBadge.isEmpty ? "" : " · \(marketplaceSourceBadge)"
+                let updateCount = updates.count
+                let updateHint = updateCount > 0 ? "（\(updateCount) 套可更新）" : ""
+                marketStatusLabel.text = "共 \(marketplaceEntries.count) 套官方在线热加载主题\(updateHint)\(badge)。轻点安装/升级，左滑卸载；点左上角「导入主题」可导入 GitHub / ZIP 主题。"
             }
         }
         tableView.reloadData()
@@ -788,7 +956,7 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
 
     private func loadMarketplaceIfNeeded(forceRefresh: Bool = false) {
         guard !marketplaceLoading else { return }
-        if !forceRefresh, !marketplaceEntries.isEmpty { return }
+        if !forceRefresh, hasRefreshedMarketplaceThisSession, !marketplaceEntries.isEmpty { return }
         marketplaceLoading = true
         marketplaceError = nil
         reloadThemes()
@@ -798,7 +966,9 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
                 let result = try await self.engine.registryClient.fetchRegistryIndex(forceRefresh: forceRefresh)
                 await MainActor.run {
                     self.marketplaceLoading = false
+                    self.hasRefreshedMarketplaceThisSession = true
                     self.marketplaceEntries = result.index.themes
+                    self.marketplaceSourceBadge = result.fromCache ? "离线缓存" : "已同步 · \(result.usedNodeName)"
                     self.marketplaceError = nil
                     self.reloadThemes()
                 }
@@ -831,7 +1001,7 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
     @objc private func filterChanged() {
         reloadThemes()
         if isMarketplaceTab {
-            loadMarketplaceIfNeeded(forceRefresh: marketplaceEntries.isEmpty)
+            loadMarketplaceIfNeeded(forceRefresh: !hasRefreshedMarketplaceThisSession || marketplaceEntries.isEmpty)
         }
     }
 
@@ -850,8 +1020,174 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
     }
 
     @objc private func retryMarketplaceTapped() {
-        guard isMarketplaceTab, !marketplaceLoading else { return }
+        guard isMarketplaceTab, !marketplaceLoading else {
+            if marketRefreshControl.isRefreshing { marketRefreshControl.endRefreshing() }
+            return
+        }
         loadMarketplaceIfNeeded(forceRefresh: true)
+    }
+
+    @objc private func importThemeTapped() {
+        guard !isImportingExternal else { return }
+        let sheet = UIAlertController(
+            title: "导入外部热加载主题",
+            message: "支持任意 GitHub / Gitee / GitCode / AtomGit 主题仓库链接，或本地 .zip / .ndtheme 压缩包。",
+            preferredStyle: .actionSheet
+        )
+        sheet.addAction(UIAlertAction(title: "输入 Git / GitHub / 压缩包链接…", style: .default) { [weak self] _ in
+            self?.promptGitURLImport(prefill: nil)
+        })
+        for item in Self.communityShortcuts {
+            sheet.addAction(UIAlertAction(title: "快捷导入：\(item.title)", style: .default) { [weak self] _ in
+                self?.runGitURLImport(urlString: item.url, selectedSubpath: nil)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "从「文件」选择本地 .zip / .ndtheme…", style: .default) { [weak self] _ in
+            self?.presentLocalZipPicker()
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.barButtonItem = importBarButton
+        }
+        present(sheet, animated: true)
+    }
+
+    private func promptGitURLImport(prefill: String?) {
+        let ac = UIAlertController(
+            title: "从 Git / 链接导入主题",
+            message: "输入 owner/repo、https://github.com/owner/repo、Gitee/GitCode 链接，或 .zip/.ndtheme/theme.json 直链：",
+            preferredStyle: .alert
+        )
+        ac.addTextField { tf in
+            tf.placeholder = "例如 owner/repo 或 https://github.com/..."
+            tf.text = prefill
+            tf.keyboardType = .URL
+            tf.autocapitalizationType = .none
+            tf.autocorrectionType = .no
+            tf.clearButtonMode = .whileEditing
+        }
+        ac.addAction(UIAlertAction(title: "取消", style: .cancel))
+        ac.addAction(UIAlertAction(title: "导入并应用", style: .default) { [weak self] _ in
+            let raw = ac.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !raw.isEmpty else { return }
+            self?.runGitURLImport(urlString: raw, selectedSubpath: nil)
+        })
+        present(ac, animated: true)
+    }
+
+    private func runGitURLImport(urlString: String, selectedSubpath: String?) {
+        guard !isImportingExternal else { return }
+        cancelPendingDimWork()
+        isImportingExternal = true
+        reloadThemes()
+        onLog("正在导入外部主题：\(urlString)…")
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let outcome = try await self.engine.installHotTheme(fromURL: urlString, selectedSubpath: selectedSubpath)
+                await MainActor.run {
+                    self.isImportingExternal = false
+                    switch outcome {
+                    case .installed(let installed, let node):
+                        self.engine.selection = .hot(installed.installId)
+                        self.reloadThemes()
+                        self.onChanged()
+                        self.refreshPreviewAndControls()
+                        let via = node.isEmpty ? "" : "（经由 \(node)）"
+                        self.onLog("外部主题导入并应用成功：\(installed.manifest.name) v\(installed.manifest.version)\(via)")
+                        self.presentAlertSafely(
+                            title: "主题导入成功",
+                            message: "已安装并切换至「\(installed.manifest.name)」v\(installed.manifest.version)\(via)。"
+                        )
+                    case .monorepoSelection(let source, _, let subpaths):
+                        self.reloadThemes()
+                        self.presentMonorepoSubpathPicker(sourceURL: source.originalURL, subpaths: subpaths)
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    self.isImportingExternal = false
+                    self.reloadThemes()
+                    self.onLog("外部主题导入失败：\(error.localizedDescription)")
+                    self.presentAlertSafely(title: "主题导入失败", message: error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func presentMonorepoSubpathPicker(sourceURL: String, subpaths: [String]) {
+        guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
+        let sheet = UIAlertController(
+            title: "选择仓库中的子主题",
+            message: "检测到 \(subpaths.count) 套子主题，请选择要导入的一项：",
+            preferredStyle: .actionSheet
+        )
+        for sub in subpaths {
+            sheet.addAction(UIAlertAction(title: sub, style: .default) { [weak self] _ in
+                self?.runGitURLImport(urlString: sourceURL, selectedSubpath: sub)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        if let pop = sheet.popoverPresentationController {
+            pop.barButtonItem = importBarButton
+        }
+        present(sheet, animated: true)
+    }
+
+    private func presentLocalZipPicker() {
+        var types: [UTType] = [.zip]
+        if let ndtheme = UTType(filenameExtension: "ndtheme") {
+            types.append(ndtheme)
+        }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        present(picker, animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first, !isImportingExternal else { return }
+        cancelPendingDimWork()
+        let accessed = url.startAccessingSecurityScopedResource()
+        let readResult = Result { try Data(contentsOf: url) }
+        if accessed { url.stopAccessingSecurityScopedResource() }
+        let fileName = url.lastPathComponent
+        switch readResult {
+        case .failure(let error):
+            onLog("无法读取本地主题包：\(error.localizedDescription)")
+            presentAlertSafely(title: "本地主题导入失败", message: error.localizedDescription)
+        case .success(let data):
+            isImportingExternal = true
+            reloadThemes()
+            onLog("正在解析并校验本地主题包：\(fileName)…")
+            let engineRef = self.engine
+            Task.detached(priority: .userInitiated) { [weak self] in
+                do {
+                    let installed = try engineRef.installHotTheme(fromZipData: data, sourceURL: fileName)
+                    await MainActor.run {
+                        guard let self else { return }
+                        self.isImportingExternal = false
+                        self.engine.selection = .hot(installed.installId)
+                        self.reloadThemes()
+                        self.onChanged()
+                        self.refreshPreviewAndControls()
+                        self.onLog("本地主题包导入并应用成功：\(installed.manifest.name) v\(installed.manifest.version)")
+                        self.presentAlertSafely(
+                            title: "本地主题导入成功",
+                            message: "已安装并切换至「\(installed.manifest.name)」v\(installed.manifest.version)。"
+                        )
+                    }
+                } catch {
+                    await MainActor.run {
+                        guard let self else { return }
+                        self.isImportingExternal = false
+                        self.reloadThemes()
+                        self.onLog("本地主题包导入失败：\(error.localizedDescription)")
+                        self.presentAlertSafely(title: "本地主题导入失败", message: error.localizedDescription)
+                    }
+                }
+            }
+        }
     }
 
     @objc private func dimSliderChanged() {
@@ -866,8 +1202,7 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
     }
 
     @objc private func dimSliderEnded() {
-        dimApplyWorkItem?.cancel()
-        dimApplyWorkItem = nil
+        cancelPendingDimWork()
         applyDimValue(Double(dimSlider.value))
     }
 
@@ -908,35 +1243,91 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
             let installed = engine.hotThemeStore.installedTheme(for: entry.installId)
             let isDownloading = downloadingInstallIds.contains(entry.installId)
             let isSelected = (engine.selection == .hot(entry.installId))
+            let hasUpdate = installed.map { ThemeRegistryClient.isRemoteEntryNewer(remote: entry, installed: $0) } ?? false
+            let isCompatible = ThemeRegistryClient.isAppVersionCompatible(
+                minAppVersion: entry.minAppVersion,
+                currentAppVersion: CustomDashboardEngine.ninebotDashCoreVersion
+            )
             let statusTag: String
             if isDownloading {
                 statusTag = "下载安装中…"
             } else if let installed {
-                statusTag = installed.manifest.version == entry.version
-                    ? (isSelected ? "已应用 v\(installed.manifest.version)" : "已安装 v\(installed.manifest.version) · 点此应用")
-                    : "有更新 v\(entry.version) · 点此升级"
+                if hasUpdate {
+                    statusTag = "有更新 v\(entry.version) · 点此升级"
+                } else {
+                    statusTag = isSelected
+                        ? "已应用 v\(installed.manifest.version)"
+                        : "已安装 v\(installed.manifest.version) · 点此应用"
+                }
+            } else if !isCompatible, let req = entry.minAppVersion {
+                statusTag = "v\(entry.version) · 需引擎 v\(req)+"
             } else {
                 statusTag = "v\(entry.version) · 点此下载安装"
             }
             cfg.text = "\(entry.name)  [\(statusTag)]"
-            cfg.secondaryText = "@\(entry.author) · \(entry.subtitle)"
-            cfg.secondaryTextProperties.color = .secondaryLabel
+            let runtimeErr = engine.hotThemeStore.lastRuntimeError(for: entry.installId)
+            let baseSub = "@\(entry.author) · \(entry.subtitle)"
+            cfg.secondaryText = runtimeErr.map { "\(baseSub) · 运行异常：\($0)" } ?? baseSub
+            cfg.secondaryTextProperties.color = runtimeErr != nil ? .systemOrange : .secondaryLabel
             cfg.secondaryTextProperties.numberOfLines = 2
             cell.contentConfiguration = cfg
-            cell.accessoryType = isSelected ? .checkmark : (installed != nil ? .none : .disclosureIndicator)
+            cell.accessoryType = isSelected ? .checkmark : (installed != nil && !hasUpdate ? .none : .disclosureIndicator)
             return cell
         }
 
         let item = displayedDescriptors[indexPath.row]
         let badge = item.capabilities.supportsCustomWallpaper ? " · 可换壁纸" : ""
         let hotBadge = item.isHotLoaded ? " · 热加载" : ""
-        cfg.text = item.displayName
-        cfg.secondaryText = "\(item.tier.shortBadge)\(hotBadge) · \(item.subtitle)\(badge)"
-        cfg.secondaryTextProperties.color = .secondaryLabel
+        let updateBadge = item.hasUpdate ? " · 有更新 v\(item.availableUpdateVersion ?? "")" : ""
+        let runtimeErr = item.selection.hotInstallId.flatMap { engine.hotThemeStore.lastRuntimeError(for: $0) }
+        cfg.text = item.displayName + (item.hasUpdate ? "  [可升级]" : "")
+        let baseSub = "\(item.tier.shortBadge)\(hotBadge)\(updateBadge) · \(item.subtitle)\(badge)"
+        cfg.secondaryText = runtimeErr.map { "\(baseSub) · 运行异常：\($0)" } ?? baseSub
+        cfg.secondaryTextProperties.color = runtimeErr != nil ? .systemOrange : .secondaryLabel
         cfg.secondaryTextProperties.numberOfLines = 2
         cell.contentConfiguration = cfg
         cell.accessoryType = (item.selection == engine.selection) ? .checkmark : .none
         return cell
+    }
+
+    private func startMarketplaceInstall(_ entry: ThemeRegistryEntry) {
+        guard !downloadingInstallIds.contains(entry.installId) else { return }
+        if !ThemeRegistryClient.isAppVersionCompatible(
+            minAppVersion: entry.minAppVersion,
+            currentAppVersion: CustomDashboardEngine.ninebotDashCoreVersion
+        ) {
+            let req = entry.minAppVersion ?? "?"
+            presentAlertSafely(
+                title: "引擎版本不兼容",
+                message: "主题「\(entry.name)」要求 NinebotDash 引擎 v\(req) 及以上，当前内置引擎为 v\(CustomDashboardEngine.ninebotDashCoreVersion)。"
+            )
+            return
+        }
+        downloadingInstallIds.insert(entry.installId)
+        reloadThemes()
+        onLog("正在从主题市场下载安装：\(entry.name)（v\(entry.version)）…")
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let installed = try await self.engine.installMarketplaceTheme(entry)
+                await MainActor.run {
+                    self.downloadingInstallIds.remove(entry.installId)
+                    self.cancelPendingDimWork()
+                    self.engine.selection = .hot(installed.installId)
+                    self.reloadThemes()
+                    self.onChanged()
+                    self.refreshPreviewAndControls()
+                    self.onLog("主题市场安装并应用成功：\(installed.manifest.name) v\(installed.manifest.version)")
+                }
+            } catch {
+                await MainActor.run {
+                    self.downloadingInstallIds.remove(entry.installId)
+                    self.reloadThemes()
+                    self.onLog("主题市场下载失败：\(entry.name) · \(error.localizedDescription)")
+                    self.presentAlertSafely(title: "主题下载失败", message: error.localizedDescription)
+                }
+            }
+        }
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
@@ -946,7 +1337,8 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
             let entry = marketplaceEntries[indexPath.row]
             guard !downloadingInstallIds.contains(entry.installId) else { return }
             if let installed = engine.hotThemeStore.installedTheme(for: entry.installId),
-               installed.manifest.version == entry.version {
+               !ThemeRegistryClient.isRemoteEntryNewer(remote: entry, installed: installed) {
+                cancelPendingDimWork()
                 engine.selection = .hot(entry.installId)
                 reloadThemes()
                 onChanged()
@@ -954,53 +1346,39 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
                 onLog("已应用热加载主题：\(entry.name)")
                 return
             }
-            downloadingInstallIds.insert(entry.installId)
-            reloadThemes()
-            onLog("正在从主题市场下载安装：\(entry.name)（v\(entry.version)）…")
-            Task { [weak self] in
-                guard let self else { return }
-                do {
-                    let installed = try await self.engine.installMarketplaceTheme(entry)
-                    await MainActor.run {
-                        self.downloadingInstallIds.remove(entry.installId)
-                        self.engine.selection = .hot(installed.installId)
-                        self.reloadThemes()
-                        self.onChanged()
-                        self.refreshPreviewAndControls()
-                        self.onLog("主题市场安装并应用成功：\(installed.manifest.name)")
-                    }
-                } catch {
-                    await MainActor.run {
-                        self.downloadingInstallIds.remove(entry.installId)
-                        self.reloadThemes()
-                        let ac = UIAlertController(title: "主题下载失败", message: error.localizedDescription, preferredStyle: .alert)
-                        ac.addAction(UIAlertAction(title: "好", style: .default))
-                        self.present(ac, animated: true)
-                    }
-                }
-            }
+            startMarketplaceInstall(entry)
             return
         }
 
         let item = displayedDescriptors[indexPath.row]
+        cancelPendingDimWork()
         engine.selection = item.selection
         tableView.reloadData()
         onChanged()
         refreshPreviewAndControls()
-        onLog("自定义仪表主题已切换为：\(item.displayName)")
+        if let hotId = item.selection.hotInstallId, let err = engine.hotThemeStore.lastRuntimeError(for: hotId) {
+            onLog("自定义仪表主题已切换为：\(item.displayName)（运行提示：\(err)）")
+        } else {
+            onLog("自定义仪表主题已切换为：\(item.displayName)")
+        }
     }
 
     func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
         let installId: String?
+        var upgradeEntry: ThemeRegistryEntry?
         if isMarketplaceTab {
             let entry = marketplaceEntries[indexPath.row]
             installId = engine.hotThemeStore.isInstalled(entry.installId) ? entry.installId : nil
         } else {
             let item = displayedDescriptors[indexPath.row]
             installId = item.selection.hotInstallId
+            if item.hasUpdate, let hotId = installId {
+                upgradeEntry = marketplaceEntries.first { $0.installId == hotId }
+            }
         }
         guard let targetId = installId else { return nil }
         let delete = UIContextualAction(style: .destructive, title: "卸载") { [weak self] _, _, done in
+            self?.cancelPendingDimWork()
             self?.engine.uninstallHotTheme(installId: targetId)
             self?.reloadThemes()
             self?.onChanged()
@@ -1008,7 +1386,16 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
             self?.onLog("已卸载热加载主题：\(targetId)")
             done(true)
         }
-        return UISwipeActionsConfiguration(actions: [delete])
+        var actions = [delete]
+        if let entry = upgradeEntry {
+            let upgrade = UIContextualAction(style: .normal, title: "升级") { [weak self] _, _, done in
+                self?.startMarketplaceInstall(entry)
+                done(true)
+            }
+            upgrade.backgroundColor = .systemBlue
+            actions.append(upgrade)
+        }
+        return UISwipeActionsConfiguration(actions: actions)
     }
 
     // MARK: PHPickerViewControllerDelegate
@@ -1026,9 +1413,7 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
                 DispatchQueue.main.async {
                     guard let self else { return }
                     guard let data else {
-                        let ac = UIAlertController(title: "无法读取图片", message: "请选择另一张照片再试。", preferredStyle: .alert)
-                        ac.addAction(UIAlertAction(title: "好", style: .default))
-                        self.present(ac, animated: true)
+                        self.presentAlertSafely(title: "无法读取图片", message: "请选择另一张照片再试。")
                         return
                     }
                     do {
@@ -1037,9 +1422,7 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
                         self.refreshPreviewAndControls()
                         self.onLog("已更新当前主题的自定义背景壁纸")
                     } catch {
-                        let ac = UIAlertController(title: "壁纸设置失败", message: error.localizedDescription, preferredStyle: .alert)
-                        ac.addAction(UIAlertAction(title: "好", style: .default))
-                        self.present(ac, animated: true)
+                        self.presentAlertSafely(title: "壁纸设置失败", message: error.localizedDescription)
                     }
                 }
             }

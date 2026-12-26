@@ -90,13 +90,22 @@ jobs:
         run: |
           set -euo pipefail
           TAG="v${APP_VER}-bms-fix"
-          TITLE="NFX car ${TAG}（同步 CarWithin 1.3.0 + NinebotDash 1.7.2 + 嘉佰达计量模块/蚂蚁 BMS 修复）"
+          TITLE="NFX car ${TAG}（同步 CarWithin 1.3.0 + 主题市场自动刷新与 GitHub/ZIP 导入 + 蚂蚁 BMS 修复）"
           cat <<'EOF' > /tmp/release-notes.md
           基于原作者 @xmz28 开源项目 [xmz28/CarWithin](https://github.com/xmz28/CarWithin)（GPL-3.0-or-later），并集成原作者 @Fancy 开源项目 [zyfzsi/NinebotDash](https://github.com/zyfzsi/NinebotDash) `v1.7.2`（GPL-3.0-only，保留完整 NOTICE 声明）的主题引擎、高清素材与 **主题市场热加载引擎**。
 
           > 原仓库地址：https://github.com/xmz28/CarWithin · https://github.com/zyfzsi/NinebotDash
 
-          ### 本版亮点（`v1.0.2-bms-fix` · Build 53）
+          ### 本版亮点（`v1.0.2-bms-fix` · Build 54）
+          - **全面升级主题市场与外部热加载主题导入（同步 NinebotDash-Themes 最新 21 套在线主题 + 支持任意 GitHub / Gitee / 本地 ZIP 导入）**：
+            - **修复主题市场缓存后不再自动刷新的 Bug**：原先一旦存在本地缓存，切到「主题市场」页不再拉取最新索引，导致看不到新上架主题与版本升级。现改为每次进入市场自动后台同步最新列表（同时秒开缓存预览），并新增**下拉刷新**与右上角**刷新按钮**，顶部实时显示同步节点与可升级数量。
+            - **新增「导入主题」入口（支持未上架 GitHub 社区主题与离线压缩包）**：内置支持直接输入任意 GitHub / Gitee / GitCode / AtomGit 仓库地址（如 `owner/repo`）或直链 `.zip`/`.ndtheme` 导入，支持多主题仓库子目录选择；并提供社区热门未上架主题一键快捷拉取（《武陵听雷 · 流光》6.2 寸动态山水、《复古单色液晶》5 寸段码 LCD），实时从原作者仓库经国内加速节点拉取并在沙盒中编译校验；同时支持从 iOS「文件」后台异步导入本地 `.zip`/`.ndtheme` 主题包，不阻塞主线程。
+            - **修复热加载主题版本升级检测、5 寸屏幕适配与多处稳定性 Bug**：
+              - 改用 `ThemeRegistryClient.isRemoteEntryNewer` 同时校验语义化版本号、`commitSha` 与源码 SHA-256，并在「全部」列表也标记 `[可升级]` 与左滑一键升级；
+              - 补齐 `minAppVersion` 引擎兼容性校验（对照内置 `NinebotDashCore v1.7.2`）；
+              - 修复 `makeScreenProfile` 固定写死 `6.2"` 导致 5 寸 / 4.3 寸 / 7 寸主题布局识别不准的问题（现按实际分辨率准确映射 `4.3" / 5" / 6.2" / 7"`，且离线预览自动适配单尺寸主题）；
+              - 修复异步下载/壁纸导入失败时若页面已关闭仍弹出弹窗的风险、拖动壁纸压暗滑块 150ms 内切换主题误覆盖新主题压暗值的竞态、重复绑定 `refreshControl` 的闪烁问题，并显性展示热加载主题 Flux 运行报错信息。
+          - **保留前序 Build 53 蚂蚁 BMS 全面修复与 Build 52 CarWithin v1.3.0 全系恢复修复**：
           - **彻底修复蚂蚁 BMS（如 `ANT-BLE24CAUB-7210`）在极核 60 FPS 等高码率投屏下数据卡住不动与重连慢的问题**：
             - **恢复优先使用带应答 BLE 写入（`.withResponse`）**：对齐上游 `CarWithin 433abea`/`v1.3.0`，避免高码率 Wi-Fi 2.4 GHz 并发下无应答写入静默丢包导致 15 秒无回包；仅在个别保护板明确拒绝带应答写入时自动回退无应答模式。
             - **消除 15–45 秒旧数据“假在线/卡住不动”现象**：将蚂蚁 BMS 稳态读取超时从 15 秒收敛至 **8 秒**、过期时间从 45 秒收敛至 **10 秒**，并在读取超时触发重连时立即清空过期样本，不再把旧电压/功率/电量死锁在仪表卡片上长达 45 秒。

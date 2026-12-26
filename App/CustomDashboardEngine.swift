@@ -212,6 +212,13 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
         case monorepoSelection(source: ParsedGitSource, ref: String, subpaths: [String])
     }
 
+    private func invalidateCachesAfterInstall(installId: String) {
+        renderQueue.async { [weak self] in
+            self?.renderer.evictHotThemeSprites(installId: installId)
+            self?.stateLock.withLock { self?.forceNextKeyframe = true }
+        }
+    }
+
     func installMarketplaceTheme(_ entry: ThemeRegistryEntry) async throws -> InstalledHotTheme {
         let downloaded = try await registryClient.downloadTheme(from: entry)
         let installed = try hotThemeStore.installFromFileMap(
@@ -225,10 +232,7 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
             commitSha: downloaded.commitSha,
             overrideInstallId: downloaded.overrideInstallId
         )
-        renderQueue.async { [weak self] in
-            self?.renderer.evictHotThemeSprites(installId: installed.installId)
-            self?.stateLock.withLock { self?.forceNextKeyframe = true }
-        }
+        invalidateCachesAfterInstall(installId: installed.installId)
         return installed
     }
 
@@ -247,10 +251,7 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
                 commitSha: downloaded.commitSha,
                 overrideInstallId: downloaded.overrideInstallId
             )
-            renderQueue.async { [weak self] in
-                self?.renderer.evictHotThemeSprites(installId: installed.installId)
-                self?.stateLock.withLock { self?.forceNextKeyframe = true }
-            }
+            invalidateCachesAfterInstall(installId: installed.installId)
             return .installed(installed, nodeName: downloaded.usedNodeName)
         case .monorepoSelection(let source, let ref, let subpaths):
             return .monorepoSelection(source: source, ref: ref, subpaths: subpaths)
@@ -264,10 +265,7 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
             sourceURL: sourceURL,
             ownerSlug: "local"
         )
-        renderQueue.async { [weak self] in
-            self?.renderer.evictHotThemeSprites(installId: installed.installId)
-            self?.stateLock.withLock { self?.forceNextKeyframe = true }
-        }
+        invalidateCachesAfterInstall(installId: installed.installId)
         return installed
     }
 
@@ -1028,7 +1026,7 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
     }
 
     @objc private func importThemeTapped() {
-        guard !isImportingExternal else { return }
+        guard !isImportingExternal, viewIfLoaded?.window != nil, presentedViewController == nil else { return }
         let sheet = UIAlertController(
             title: "导入外部热加载主题",
             message: "支持任意 GitHub / Gitee / GitCode / AtomGit 主题仓库链接，或本地 .zip / .ndtheme 压缩包。",
@@ -1053,6 +1051,7 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
     }
 
     private func promptGitURLImport(prefill: String?) {
+        guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
         let ac = UIAlertController(
             title: "从 Git / 链接导入主题",
             message: "输入 owner/repo、https://github.com/owner/repo、Gitee/GitCode 链接，或 .zip/.ndtheme/theme.json 直链：",
@@ -1080,35 +1079,41 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
         cancelPendingDimWork()
         isImportingExternal = true
         reloadThemes()
+        let engineRef = self.engine
+        let onChanged = self.onChanged
+        let onLog = self.onLog
         onLog("正在导入外部主题：\(urlString)…")
         Task { [weak self] in
-            guard let self else { return }
             do {
-                let outcome = try await self.engine.installHotTheme(fromURL: urlString, selectedSubpath: selectedSubpath)
+                let outcome = try await engineRef.installHotTheme(fromURL: urlString, selectedSubpath: selectedSubpath)
                 await MainActor.run {
-                    self.isImportingExternal = false
                     switch outcome {
                     case .installed(let installed, let node):
-                        self.engine.selection = .hot(installed.installId)
-                        self.reloadThemes()
-                        self.onChanged()
-                        self.refreshPreviewAndControls()
                         let via = node.isEmpty ? "" : "（经由 \(node)）"
-                        self.onLog("外部主题导入并应用成功：\(installed.manifest.name) v\(installed.manifest.version)\(via)")
+                        engineRef.selection = .hot(installed.installId)
+                        onChanged()
+                        onLog("外部主题导入并应用成功：\(installed.manifest.name) v\(installed.manifest.version)\(via)")
+                        guard let self else { return }
+                        self.isImportingExternal = false
+                        self.reloadThemes()
+                        self.refreshPreviewAndControls()
                         self.presentAlertSafely(
                             title: "主题导入成功",
                             message: "已安装并切换至「\(installed.manifest.name)」v\(installed.manifest.version)\(via)。"
                         )
                     case .monorepoSelection(let source, _, let subpaths):
+                        guard let self else { return }
+                        self.isImportingExternal = false
                         self.reloadThemes()
                         self.presentMonorepoSubpathPicker(sourceURL: source.originalURL, subpaths: subpaths)
                     }
                 }
             } catch {
                 await MainActor.run {
+                    onLog("外部主题导入失败：\(error.localizedDescription)")
+                    guard let self else { return }
                     self.isImportingExternal = false
                     self.reloadThemes()
-                    self.onLog("外部主题导入失败：\(error.localizedDescription)")
                     self.presentAlertSafely(title: "主题导入失败", message: error.localizedDescription)
                 }
             }
@@ -1135,6 +1140,7 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
     }
 
     private func presentLocalZipPicker() {
+        guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
         var types: [UTType] = [.zip]
         if let ndtheme = UTType(filenameExtension: "ndtheme") {
             types.append(ndtheme)
@@ -1159,29 +1165,33 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
         case .success(let data):
             isImportingExternal = true
             reloadThemes()
-            onLog("正在解析并校验本地主题包：\(fileName)…")
             let engineRef = self.engine
+            let onChanged = self.onChanged
+            let onLog = self.onLog
+            onLog("正在解析并校验本地主题包：\(fileName)…")
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let installResult = Result {
                     try engineRef.installHotTheme(fromZipData: data, sourceURL: fileName)
                 }
                 DispatchQueue.main.async {
-                    guard let self else { return }
-                    self.isImportingExternal = false
                     switch installResult {
                     case .success(let installed):
-                        self.engine.selection = .hot(installed.installId)
+                        engineRef.selection = .hot(installed.installId)
+                        onChanged()
+                        onLog("本地主题包导入并应用成功：\(installed.manifest.name) v\(installed.manifest.version)")
+                        guard let self else { return }
+                        self.isImportingExternal = false
                         self.reloadThemes()
-                        self.onChanged()
                         self.refreshPreviewAndControls()
-                        self.onLog("本地主题包导入并应用成功：\(installed.manifest.name) v\(installed.manifest.version)")
                         self.presentAlertSafely(
                             title: "本地主题导入成功",
                             message: "已安装并切换至「\(installed.manifest.name)」v\(installed.manifest.version)。"
                         )
                     case .failure(let error):
+                        onLog("本地主题包导入失败：\(error.localizedDescription)")
+                        guard let self else { return }
+                        self.isImportingExternal = false
                         self.reloadThemes()
-                        self.onLog("本地主题包导入失败：\(error.localizedDescription)")
                         self.presentAlertSafely(title: "本地主题导入失败", message: error.localizedDescription)
                     }
                 }
@@ -1219,6 +1229,7 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
     }
 
     @objc private func pickWallpaperTapped() {
+        guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
         var config = PHPickerConfiguration()
         config.filter = .images
         config.selectionLimit = 1
@@ -1304,25 +1315,29 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
         }
         downloadingInstallIds.insert(entry.installId)
         reloadThemes()
+        let engineRef = self.engine
+        let onChanged = self.onChanged
+        let onLog = self.onLog
         onLog("正在从主题市场下载安装：\(entry.name)（v\(entry.version)）…")
         Task { [weak self] in
-            guard let self else { return }
             do {
-                let installed = try await self.engine.installMarketplaceTheme(entry)
+                let installed = try await engineRef.installMarketplaceTheme(entry)
                 await MainActor.run {
+                    engineRef.selection = .hot(installed.installId)
+                    onChanged()
+                    onLog("主题市场安装并应用成功：\(installed.manifest.name) v\(installed.manifest.version)")
+                    guard let self else { return }
                     self.downloadingInstallIds.remove(entry.installId)
                     self.cancelPendingDimWork()
-                    self.engine.selection = .hot(installed.installId)
                     self.reloadThemes()
-                    self.onChanged()
                     self.refreshPreviewAndControls()
-                    self.onLog("主题市场安装并应用成功：\(installed.manifest.name) v\(installed.manifest.version)")
                 }
             } catch {
                 await MainActor.run {
+                    onLog("主题市场下载失败：\(entry.name) · \(error.localizedDescription)")
+                    guard let self else { return }
                     self.downloadingInstallIds.remove(entry.installId)
                     self.reloadThemes()
-                    self.onLog("主题市场下载失败：\(entry.name) · \(error.localizedDescription)")
                     self.presentAlertSafely(title: "主题下载失败", message: error.localizedDescription)
                 }
             }
@@ -1375,7 +1390,9 @@ final class CustomDashboardThemePickerViewController: UIViewController, UITableV
                 upgradeEntry = marketplaceEntries.first { $0.installId == hotId }
             }
         }
-        guard let targetId = installId else { return nil }
+        guard let targetId = installId,
+              !downloadingInstallIds.contains(targetId),
+              !isImportingExternal else { return nil }
         let delete = UIContextualAction(style: .destructive, title: "卸载") { [weak self] _, _, done in
             self?.cancelPendingDimWork()
             self?.engine.uninstallHotTheme(installId: targetId)

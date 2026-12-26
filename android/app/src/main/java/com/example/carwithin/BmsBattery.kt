@@ -604,7 +604,6 @@ internal class BmsBattery(
         } else {
             main.postDelayed(staleExpiry, (10_000L - ageMs).coerceAtLeast(100L))
         }
-        subscribedAt = 0
         jkVersion = 0
         mutable.value = mutable.value.copy(
             connected = if (keepSample) mutable.value.connected else null,

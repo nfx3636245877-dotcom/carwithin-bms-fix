@@ -1507,7 +1507,7 @@ class MainActivity : ComponentActivity() {
         if (onHome && state.model == InstrumentModel.LIKEMOTO && state.carLifeRunning &&
             !state.connected && !state.connecting && !state.outputRunning) {
             val peer = service.rememberedPeer(state.model)
-            if (peer != null) {
+            if (peer != null && state.model.matches(peer.name())) {
                 FilledTonalButton(onClick = {
                     if (!service.connectRememberedPeer()) service.inspectConnections()
                 }, modifier = Modifier.fillMaxWidth()) {
@@ -1753,7 +1753,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 if (state.model.supportsAp && (state.imported == null || state.imported.rules != null)) {
-                    Rule()
+                    if (state.model.supportsPeer || state.model.hasInstrumentQr || state.imported?.wifi?.qr == true) {
+                        Rule()
+                    }
                     ApScan(service, state)
                 }
             }

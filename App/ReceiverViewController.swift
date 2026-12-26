@@ -146,6 +146,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     /// Automatic restarts for lighter settings in this connection; at most two.
     private var autoRestarts = 0
     private var listenerRetries: [TimeInterval] = []
+    private var instrumentRecoveryTimestamps: [TimeInterval] = []
+    private var sessionStartedAt: TimeInterval = 0
+    private var receivedProjectionVideo = false
+    private var lastBackgroundedAt: TimeInterval?
     /// 0 = normal, 1 = 30 FPS, 2 = also at most 720p. Raised by CWL("自动重启") when a browser keeps hitching.
     private var lightLevel = 0
     private var restartingAutomatically = false
@@ -1334,6 +1338,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         receiver.onStaleInstrumentSource = { [weak self] instrument, startup in
             guard let self, self.running, self.localStartupID == startup, self.instrumentSourceRecovery == nil else { return }
             guard self.activeRecoveryInstrument == instrument else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            self.instrumentRecoveryTimestamps.removeAll { now - $0 >= 300 }
+            if self.instrumentRecoveryTimestamps.count >= 3 {
+                self.log("\(instrument.name) 5 分钟内已自动恢复视频源 3 次，自动停止等待重新连接")
+                self.stop(allowInstrumentAutoRestart: true)
+                return
+            }
+            self.instrumentRecoveryTimestamps.append(now)
             let reason = instrument == .ninebot
                 ? CWL("九号仪表网络已恢复，正在恢复 CarPlay 视频源")
                 : "\(instrument.name)仪表网络已恢复，正在恢复 CarPlay 视频源"
@@ -1504,18 +1516,27 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             guard let self, self.running else { return }
             let now = ProcessInfo.processInfo.systemUptime
             self.listenerRetries.removeAll { now - $0 >= 60 }
-            guard reason == .defunctListener, self.outputMode == .browser,
-                  self.modeControl.selectedSegmentIndex == 1, self.videoOutputSwitch.isOn,
-                  self.listenerRetries.count < 2 else { self.stop(); return }
+            let canRecoverBrowser = self.outputMode == .browser && self.videoOutputSwitch.isOn
+            let canRecoverInstrument = self.outputMode.usesInstrumentWiFi && self.localCarPlayAddress != nil
+            guard reason == .defunctListener,
+                  self.modeControl.selectedSegmentIndex == 1,
+                  (canRecoverBrowser || canRecoverInstrument),
+                  self.listenerRetries.count < 2 else {
+                self.stop(allowInstrumentAutoRestart: self.outputMode.usesInstrumentWiFi)
+                return
+            }
             self.listenerRetries.append(now)
-            self.browserBackgroundRecovery = .awaitingVideo
-            self.restartCarPlay(reason: CWL("浏览器投屏监听失效，正在恢复连接"), preservingBackgroundAudio: true)
+            if canRecoverBrowser {
+                self.browserBackgroundRecovery = .awaitingVideo
+                self.restartCarPlay(reason: CWL("浏览器投屏监听失效，正在恢复连接"), preservingBackgroundAudio: true)
+            } else {
+                self.restartCarPlay(reason: "投屏监听失效，正在自动恢复连接",
+                                    preservingBackgroundAudio: self.keepAlive.isRunning,
+                                    recoveringInstrument: self.activeRecoveryInstrument)
+            }
         }
         receiver.onInstrumentRecoveryExpired = { [weak self] instrument in
-            guard let self, self.running,
-                  (instrument == .cfmoto && self.outputMode.cfmoto) ||
-                  ((instrument == .zeeho62 || instrument == .zeeho) && self.outputMode.zeehoProfile != nil) ||
-                  (instrument == .wuyangNWF150 && self.outputMode == .wuyangNWF150) else { return }
+            guard let self, self.running, self.activeRecoveryInstrument == instrument else { return }
             self.stop(allowInstrumentAutoRestart: true)
         }
         bluetooth.onFailure = { [weak self] message in
@@ -2609,6 +2630,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 deviceID: ReceiverConfiguration.persistentDeviceID())
             if !restartingAutomatically {
                 listenerRetries.removeAll()
+                instrumentRecoveryTimestamps.removeAll()
                 autoRestarts = 0; lightLevel = 0; reportedScreen = nil; primaryViewer = nil
                 browserBackgroundRecovery = .ready
                 instrumentSourceRecovery = nil
@@ -2634,7 +2656,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             // Waiting until willResignActive can fail to acquire an audio session on CarAudio.
             if keepAliveSwitch.isOn { keepAlive.start() }
             view.endEditing(true)
-            running = true; modeControl.isEnabled = false; setEditing(false)
+            running = true; sessionStartedAt = startupAt; receivedProjectionVideo = false
+            modeControl.isEnabled = false; setEditing(false)
             startAE6MemoryMonitorIfNeeded()
             antBMS.recordingVehicleName = headUnitOutput.selectedTitle
             antBMS.setReceiving(true)
@@ -2680,6 +2703,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             }
             receiver.onProjectionVideoReady = { [weak self] in
                 guard let self, self.running, self.localStartupID == startupID else { return }
+                self.receivedProjectionVideo = true
                 self.sameDevice.didReceiveVideo()
                 let elapsed = Int((ProcessInfo.processInfo.systemUptime - startupAt) * 1000)
                 self.log("本机 CarPlay 启动计时：收到首个视频关键帧，累计 \(elapsed) ms")
@@ -2987,6 +3011,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         updateAirPlayStatus(CWL("等待启动 CarPlay。"))
         updateCarLifeStatus(CWL("等待启动 CarPlay。"))
         running = false
+        receivedProjectionVideo = false
+        wifiLostStopWorkItem?.cancel(); wifiLostStopWorkItem = nil
         ae6MemoryTimer?.invalidate(); ae6MemoryTimer = nil
         sessionHasVehicleButton = false
         screenAdaptation?.cancel(); screenAdaptation = nil
@@ -3164,20 +3190,28 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         lastObservedWiFiIP = currentIP
         if currentIP == nil {
             // Wi-Fi 断开时立刻解除同网段抑制与失败计数，保证下次重新加入车机 Wi-Fi 时第二次也能无感秒连。
-            if !outputMode.cfmoto { instrumentAutoStartSuppressed = nil }
+            instrumentAutoStartSuppressed = nil
             instrumentAutoStartFailedLocalIP = nil
             instrumentAutoStartFailedAttempts = 0
-            if running, outputMode.zeehoProfile != nil, wifiLostStopWorkItem == nil {
+            if running, outputMode.usesInstrumentWiFi, wifiLostStopWorkItem == nil {
+                let delay: TimeInterval
+                if outputMode.zeehoProfile != nil {
+                    delay = 15
+                } else if outputMode.ninebotMode != nil && ninebotVehicle?.garage.selected != nil {
+                    delay = 120
+                } else {
+                    delay = 60
+                }
                 let work = DispatchWorkItem { [weak self] in
                     guard let self else { return }
                     self.wifiLostStopWorkItem = nil
-                    guard self.running, self.outputMode.zeehoProfile != nil,
+                    guard self.running, self.outputMode.usesInstrumentWiFi,
                           ReceiverConfiguration.wifiIPv4Address() == nil else { return }
-                    self.log("仪表 Wi-Fi 已断开超过 15 秒，自动停止 CarPlay")
+                    self.log("仪表 Wi-Fi 已断开超过 \(Int(delay)) 秒，自动停止 CarPlay")
                     self.stop(allowInstrumentAutoRestart: true)
                 }
                 wifiLostStopWorkItem = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
             }
         } else {
             wifiLostStopWorkItem?.cancel()
@@ -3280,7 +3314,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private func probeInstrumentAutoStart() {
         let currentWiFiIP = ReceiverConfiguration.wifiIPv4Address()
         if currentWiFiIP == nil {
-            if !outputMode.cfmoto { instrumentAutoStartSuppressed = nil }
+            instrumentAutoStartSuppressed = nil
             instrumentAutoStartFailedLocalIP = nil
             instrumentAutoStartFailedAttempts = 0
         } else if currentWiFiIP != instrumentAutoStartFailedLocalIP {
@@ -3482,18 +3516,20 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         } else {
             scheduleScreenAdaptation()
         }
-        if running, displayedVideo, modeControl.selectedSegmentIndex == 1,
+        let hasEstablishedSession = displayedVideo || receivedProjectionVideo ||
+            (ProcessInfo.processInfo.systemUptime - sessionStartedAt >= 20)
+        if running, hasEstablishedSession, modeControl.selectedSegmentIndex == 1,
            outputMode != .airPlay, !waitingForNetwork, !restartingAutomatically,
            instrumentSourceRecovery == nil, pendingRestartReason == nil {
             let startSession = localStartupID
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-                guard let self, self.running, self.displayedVideo,
+                guard let self, self.running,
                       self.localStartupID == startSession,
                       UIApplication.shared.applicationState == .active,
                       !self.waitingForNetwork, !self.restartingAutomatically,
                       self.instrumentSourceRecovery == nil else { return }
                 self.receiver.checkEventChannelHealthOnForeground { [weak self] health in
-                    guard let self, self.running, self.displayedVideo,
+                    guard let self, self.running,
                           self.localStartupID == startSession,
                           UIApplication.shared.applicationState == .active,
                           !self.waitingForNetwork, !self.restartingAutomatically else { return }
@@ -3659,13 +3695,24 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         skippedLocalVideo = false
     }
     @objc private func foregrounded() {
+        let returnedAfterLongIdle = lastBackgroundedAt.map { ProcessInfo.processInfo.systemUptime - $0 >= 60 } ?? false
+        lastBackgroundedAt = nil
         instrumentAutoStartFailedLocalIP = nil
         instrumentAutoStartFailedAttempts = 0
+        if !running, !waitingForNetwork, returnedAfterLongIdle {
+            instrumentAutoStartSuppressed = nil
+            pendingWiFiStop.reset()
+        }
         receiver.monitorBackgroundVideo(false)
         ensureInstrumentAutoStartTimer()
         refreshNetworkAddresses()
         guard running else {
-            if !waitingForNetwork { modeChanged() }
+            if !waitingForNetwork {
+                modeChanged()
+                if returnedAfterLongIdle, instrumentAutoStartSwitch.isOn, ReceiverConfiguration.wifiIPv4Address() != nil {
+                    probeInstrumentAutoStart()
+                }
+            }
             return
         }
         if outputMode == .kove800XTravel24 {
@@ -3677,6 +3724,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private func stopVogeTestPattern() {}
 
     @objc private func backgrounded() {
+        lastBackgroundedAt = ProcessInfo.processInfo.systemUptime
         invalidateInstrumentScan()
         stopVogeTestPattern()
         instrumentAutoStartGeneration = UUID()

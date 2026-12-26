@@ -50,9 +50,7 @@ public final class P2pController {
     public P2pController(Context context,Listener listener) {
         this.context=context;this.listener=listener;
         manager=(WifiP2pManager)context.getSystemService(Context.WIFI_P2P_SERVICE);
-        if(manager!=null)channel=manager.initialize(context,Looper.getMainLooper(),()->{
-            channel=null;fail("P2P 系统通道已关闭，请重新打开 App");
-        });
+        ensureChannel();
         IntentFilter f=new IntentFilter();
         f.addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION);
         f.addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION);
@@ -60,8 +58,18 @@ public final class P2pController {
         if(Build.VERSION.SDK_INT>=33)context.registerReceiver(receiver,f,Context.RECEIVER_NOT_EXPORTED);
         else context.registerReceiver(receiver,f);
     }
+    private WifiP2pManager.Channel ensureChannel() {
+        if(closed||manager==null)return null;
+        if(channel==null) {
+            channel=manager.initialize(context,Looper.getMainLooper(),()->{
+                channel=null;
+                if(!closed)fail("P2P 系统通道已重置，下次操作将自动重建");
+            });
+        }
+        return channel;
+    }
     private boolean ready() {
-        if(closed||manager==null||channel==null){listener.log("此设备的 P2P 服务不可用");return false;}
+        if(closed||manager==null||ensureChannel()==null){listener.log("此设备的 P2P 服务不可用");return false;}
         String permission=Build.VERSION.SDK_INT>=33?Manifest.permission.NEARBY_WIFI_DEVICES:Manifest.permission.ACCESS_FINE_LOCATION;
         if(context.checkSelfPermission(permission)!=PackageManager.PERMISSION_GRANTED){listener.log("请先授予附近 Wi-Fi / 定位权限");return false;}
         return true;
@@ -260,7 +268,7 @@ public final class P2pController {
         final boolean pending=connecting;
         fail("已断开 P2P");
         final int gen=generation;
-        if(previous!=null && ready()){
+        if(previous!=null && channel!=null && ready()){
             if(pending)manager.cancelConnect(channel,null);
             manager.requestGroupInfo(channel,group->{
                 if(!current(gen) || target!=null || group==null || group.isGroupOwner())return;

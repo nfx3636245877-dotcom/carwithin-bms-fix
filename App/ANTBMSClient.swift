@@ -255,6 +255,7 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     }
     func retry() {
         guard enabled else { start(); return }
+        if let id = selectedID { antFallbackWithoutResponse.remove(id) }
         automaticReconnect=true;retryDelay=2
         reconnectWork?.cancel();reconnectWork=nil;scanTimeout?.cancel();central?.stopScan();clearConnection()
         connectRememberedOrScan()
@@ -539,14 +540,20 @@ final class ANTBMSClient: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
     func peripheral(_ item:CBPeripheral,didWriteValueFor characteristic:CBCharacteristic,error:Error?) {
         guard item === peripheral,characteristic === writer else{return}
         writePending=false
-        if error != nil {
+        if let error {
+            let nsError = error as NSError
             if selectedFamily == .ant, antUsedWithResponse,
                characteristic.properties.contains(.writeWithoutResponse),
+               BMSWriteFallbackPolicy.shouldFallbackANTWithoutResponse(
+                   hadValidReading: lastValidAt != nil,
+                   isATTError: nsError.domain == CBATTErrorDomain,
+                   errorCode: nsError.code
+               ),
                !antFallbackWithoutResponse.contains(item.identifier) {
                 antFallbackWithoutResponse.insert(item.identifier)
                 antUsedWithResponse = false
                 sendQueue = []
-                onLog?("蚂蚁 BMS 带应答写入被拒绝，自动切换无应答写入重试")
+                onLog?("蚂蚁 BMS 带应答写入被拒绝（ATT \(nsError.code)），自动切换无应答写入重试")
                 poll()
                 return
             }

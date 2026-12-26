@@ -67,6 +67,9 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
     private var outputHeight: Int = 672
     private var targetFPS: Int = 25
     private var lastEncoderRecoveryAt: TimeInterval = 0
+    private var lastEncoderRecoveryLogAt: TimeInterval = -.infinity
+    private var consecutiveEncoderFailures: Int = 0
+    private var foregroundObserver: NSObjectProtocol?
     private var cachedScreenProfile: DashScreenProfile?
     private var forceNextKeyframe = false
     private var frameIndex: Int64 = 0
@@ -98,6 +101,35 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
         locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
         locationManager.activityType = .automotiveNavigation
         applySavedWallpaper(for: selectionStorage)
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.handleForegroundActive()
+        }
+    }
+
+    deinit {
+        if let foregroundObserver {
+            NotificationCenter.default.removeObserver(foregroundObserver)
+        }
+    }
+
+    private func handleForegroundActive() {
+        renderQueue.async { [weak self] in
+            guard let self, self.running else { return }
+            let hadFailures = self.stateLock.withLock { () -> Bool in
+                let failed = self.consecutiveEncoderFailures > 0
+                self.consecutiveEncoderFailures = 0
+                self.forceNextKeyframe = true
+                return failed
+            }
+            self.lastEncoderRecoveryAt = 0
+            if self.encoder == nil || hadFailures {
+                _ = self.rebuildEncoderOnRenderQueue(logErrors: false)
+            }
+        }
     }
 
     var selection: ThemeSelection {
@@ -393,6 +425,8 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
             self.outputHeight = evenH
             self.targetFPS = targetFPS
             self.lastEncoderRecoveryAt = 0
+            self.lastEncoderRecoveryLogAt = -.infinity
+            self.stateLock.withLock { self.consecutiveEncoderFailures = 0 }
             self.cachedScreenProfile = Self.makeScreenProfile(width: evenW, height: evenH)
             self.frameIndex = 0
             self.startedAt = Date()
@@ -434,6 +468,7 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
                 guard let self else { return }
                 switch result {
                 case .success(let frame):
+                    self.stateLock.withLock { self.consecutiveEncoderFailures = 0 }
                     self.onEncodedFrame?(frame.data, frame.isKeyframe)
                 case .failure:
                     self.renderQueue.async { [weak self] in
@@ -454,10 +489,19 @@ final class CustomDashboardEngine: NSObject, CLLocationManagerDelegate {
     private func recoverEncoderIfNeededOnRenderQueue() {
         guard running else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastEncoderRecoveryAt >= 0.6 else { return }
+        let failures = stateLock.withLock { consecutiveEncoderFailures }
+        let cooldown: TimeInterval = failures < 2 ? 0.6 : (failures < 5 ? 1.5 : 3.0)
+        guard now - lastEncoderRecoveryAt >= cooldown else { return }
         lastEncoderRecoveryAt = now
+        let nextFailures = stateLock.withLock { () -> Int in
+            consecutiveEncoderFailures += 1
+            return consecutiveEncoderFailures
+        }
         if rebuildEncoderOnRenderQueue(logErrors: false) {
-            onLog?("自定义仪表编码器已自动恢复（防锁屏/切后台卡死）")
+            if nextFailures <= 3 || now - lastEncoderRecoveryLogAt >= 30 {
+                lastEncoderRecoveryLogAt = now
+                onLog?("自定义仪表编码器已自动恢复（防锁屏/切后台卡死）")
+            }
         }
     }
 

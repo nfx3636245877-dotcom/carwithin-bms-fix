@@ -28,6 +28,13 @@ internal fun hotspotIdentity(ssid: String?, bssid: String?, gateway: String): St
     return runCatching { Target(ssid, bssid) }.getOrNull()?.let { "$ssid/${it.mac()}/$gateway" }
 }
 
+// Re-attaching to the exact same verified bike AP later in the day gets a fresh Android Network handle
+// (different netId) while keeping identical SSID + real BSSID + gateway identity.
+internal fun sameVerifiedHotspot(previous: Hotspot?, current: Hotspot?): Boolean {
+    val previousId = previous?.identity ?: return false
+    return current?.identity == previousId
+}
+
 internal fun InstrumentModel.acceptsHotspot(ssid: String?, gateway: String, requested: String?): Boolean =
     supportsAp && (!usesNamedAp || matches(ssid)) && gateway.isNotBlank() &&
         (if (usesManualGateway) !requested.isNullOrBlank() && gateway == requested

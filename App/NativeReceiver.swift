@@ -137,6 +137,7 @@ final class NativeReceiver {
     private var instrumentAddress = ""
     private var navigationTransportReady = false
     private var instrumentVideoStale = false
+    private var eventChannelMissingSince: TimeInterval?
     private var lastMissingEventChannelLog = -Double.infinity
     var onNinebotState: ((String) -> Void)?
     var onMotorcycleState: ((String) -> Void)?
@@ -215,6 +216,7 @@ final class NativeReceiver {
     private func monitorInstrument(_ kind: ReconnectingInstrument, address: String, waitForNavigation: Bool) {
         instrumentKind = kind
         instrumentAddress = address
+        eventChannelMissingSince = nil
         instrumentMonitor = InstrumentLinkMonitor(address: address)
         let run = generation
         let timer = DispatchSource.makeTimerSource(queue: queue)
@@ -241,12 +243,38 @@ final class NativeReceiver {
     private func checkInstrumentSource(handshake: Bool = false) {
         guard let kind = instrumentKind, let startup = instrumentStartupID, !instrumentVideoStale else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        var address = ReceiverConfiguration.wifiIPv4Address()
+        let rawWiFi = ReceiverConfiguration.wifiIPv4Address()
+        var address = rawWiFi
         if let current = address, current != instrumentAddress,
            !TailingDiscovery.isOnSameSubnet(localIP: current, peerIP: instrumentAddress) {
             address = nil
         }
         if address == nil { navigationTransportReady = false }
+        if !customDashboardActive {
+            let hasEventChannel = sessions.values.contains { $0.media?.hasEventChannel == true }
+            if hasEventChannel {
+                eventChannelMissingSince = nil
+            } else {
+                let missingSince = eventChannelMissingSince ?? now
+                eventChannelMissingSince = missingSince
+                if address != nil, now - missingSince >= 4 {
+                    instrumentVideoStale = true
+                    eventChannelMissingSince = nil
+                    log("CarPlay 事件通道已断开超过 4 秒，自动恢复\(kind.name)视频源")
+                    let notify = onStaleInstrumentSource
+                    DispatchQueue.main.async { notify?(kind, startup) }
+                    return
+                } else if address == nil, rawWiFi != nil, now - missingSince >= 15 {
+                    instrumentVideoStale = true
+                    eventChannelMissingSince = nil
+                    log("已切换至其他 Wi-Fi 且 CarPlay 事件通道已断开，自动停止\(kind.name)投屏")
+                    expireInstrumentRecovery(kind, run: generation)
+                    return
+                }
+            }
+        } else {
+            eventChannelMissingSince = nil
+        }
         switch instrumentMonitor?.check(address: address, now: now, lastPicture: lastInstrumentVideoAt,
                                         handshake: handshake) {
         case .requestPicture:
@@ -566,6 +594,7 @@ final class NativeReceiver {
                         model: "iPhone", systemVersion: ProcessInfo.processInfo.operatingSystemVersionString,
                         width: configuration.width, height: configuration.height, rotation: 1)
                     let generation = self.generation
+                    let kind = self.instrumentKind
                     let onGiveUp: (() -> Void)?
                     if profile == .ns150la || profile.pxcProfile.pxcVariant == .easyConnLegacy {
                         onGiveUp = { [weak self] in
@@ -586,9 +615,10 @@ final class NativeReceiver {
                     } else if profile == .wuyangNWF150 {
                         onGiveUp = { [weak self] in self?.expireInstrumentRecovery(.wuyangNWF150, run: generation) }
                     } else {
-                        onGiveUp = nil
+                        onGiveUp = { [weak self] in
+                            if let kind { self?.expireInstrumentRecovery(kind, run: generation) }
+                        }
                     }
-                    let kind = self.instrumentKind
                     let onReconnected: ((String) -> Void)? = { [weak self] address in
                         if let kind { self?.watchVideoAfterReconnect(kind, address: address, run: generation) }
                     }
@@ -1116,6 +1146,7 @@ final class NativeReceiver {
         navigationTransportReady = false
         lastInstrumentVideoAt = nil
         instrumentVideoStale = false
+        eventChannelMissingSince = nil
         lastMissingEventChannelLog = -.infinity
         videoOutput.stop()
         carLife.stop()

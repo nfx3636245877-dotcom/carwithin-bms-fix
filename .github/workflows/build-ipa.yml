@@ -90,13 +90,27 @@ jobs:
         run: |
           set -euo pipefail
           TAG="v${APP_VER}-bms-fix"
-          TITLE="NFX car ${TAG}（同步 CarWithin 1.3.0 + 主题市场自动刷新与 GitHub/ZIP 导入 + 蚂蚁 BMS 修复）"
+          TITLE="NFX car ${TAG}（长连接与跨时段稳定性全面加固 + 主题市场自动刷新与 GitHub/ZIP 导入 + 蚂蚁 BMS 修复）"
           cat <<'EOF' > /tmp/release-notes.md
           基于原作者 @xmz28 开源项目 [xmz28/CarWithin](https://github.com/xmz28/CarWithin)（GPL-3.0-or-later），并集成原作者 @Fancy 开源项目 [zyfzsi/NinebotDash](https://github.com/zyfzsi/NinebotDash) `v1.7.2`（GPL-3.0-only，保留完整 NOTICE 声明）的主题引擎、高清素材与 **主题市场热加载引擎**。
 
           > 原仓库地址：https://github.com/xmz28/CarWithin · https://github.com/zyfzsi/NinebotDash
 
-          ### 本版亮点（`v1.0.2-bms-fix` · Build 55）
+          ### 本版亮点（`v1.0.2-bms-fix` · Build 56）
+          - **全面加固长连接、后台保活与跨时段（早上能连、下午连不上 / 用一会没画面 / 僵尸会话）稳定性**：
+            - **新增骑行中 CarPlay 事件通道断线自动自愈**：当 iOS 在 Wi-Fi 未断的情况下悄悄关闭 CarPlay 事件通道超过 4 秒时，自动重建本机 CarPlay 视频源恢复出画（带 5 分钟最多 3 次防抖限流），不再卡在黑屏/定格画面只能手动开关；若已切换至办公室/家用等其他 Wi-Fi 且事件通道断开超过 15 秒，则自动退出僵尸会话。
+            - **修复后台自动起投后回到前台不触发健康检查的隐患**：原先前台健康检查仅在 `displayedVideo == true` 时运行，导致极核等「后台暂停手机预览」车型自动起投后若 CarPlay 断流，点开 App 也不会自动恢复；现同步追踪 `receivedProjectionVideo` 与会话运行时长，回到前台即可自动检测并恢复或清理。
+            - **修复跨时段「早上连过、下午连不上」的自动启动抑制与监听失效问题**：
+              - 解除春风档 Wi-Fi 断开时不清除 `instrumentAutoStartSuppressed` 的限制；
+              - 切回前台时若距离上次退到后台超过 60 秒（典型午后二次骑行），自动清空旧抑制标记并立即重新探测已连上的仪表 Wi-Fi；
+              - 扩展 iOS 系统 `mDNSResponder` 监听失效（`kDNSServiceErr_DefunctConnection -65569`）自动恢复至全部仪表档位（原先仅支持浏览器模式），且监听失败停止时不再锁死后续自动启动。
+            - **彻底消除停车后的僵尸 CarPlay 会话**：
+              - 为 `NS150GX / NWG150 / NWZ150 / NS125LA / NWT150 Pro / RT150E / SR250GT / DS625X / 150D / 552X / 600RS / Storr 500 / UFR150` 等全部 EasyConn 车型补齐 3 分钟断连超时回调（原先 `onGiveUp = nil` 导致后台线程退出后 CarPlay 假在线至下午）；
+              - 修复 `ZeehoOutput` 非传输类异常未触发 `onConnectionChanged(false)` 导致 3 分钟超时保护不启动的问题，并仅在真实发出首帧后重置重连退避计数；
+              - 将断 Wi-Fi 自动停止 CarPlay 从仅限极核（15 秒）扩展至全部仪表车型（极核 15 秒、九号蓝牙唤醒 120 秒、其余仪表 60 秒），并在 `stop()` 时清理待触发定时器。
+            - **修复蚂蚁 BMS 停车断连后永久降级无应答写入（导致下午 BMS 卡住）的隐患**：仅在尚未收到任何有效数据且明确收到 `CBATTErrorDomain` 写入拒绝错误码时才回退 `.withoutResponse`，断连/超时不再误封 `.withResponse`，手动「立即重试」也会恢复优先带应答写入（新增单元测试覆盖）。
+            - **加固自定义仪表锁屏/后台编码恢复**：为 `CustomDashboardEngine` 增加指数退避（0.6s → 1.5s → 3.0s）、日志限频与亮屏/回前台立即重建编码器监听，防止锁屏期间 `VTCompressionSession` 失效（`-12903`）导致高频空转。
+          - **保留前序 Build 54–55 主题市场自动刷新与 GitHub/ZIP 热加载导入、Build 53 蚂蚁 BMS 全面修复与 Build 52 CarWithin v1.3.0 全系恢复修复**：
           - **二次深度代码审计修复（主题市场与热加载导入稳定性加固）**：
             - 修复在主题下载/升级过程中左滑「卸载」引发的竞态（下载或外部导入进行中禁止误删同一主题，防止删除后又被在途任务覆写激活）；
             - 修复在下载/导入主题未完成前关闭主题面板时，后台安装成功后首页「已装主题数」与日志未同步刷新的问题；

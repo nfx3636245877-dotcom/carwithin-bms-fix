@@ -171,6 +171,11 @@ internal fun trialBoard(name: String, fff0: Boolean): ReadOnlyBms? = when {
     else -> null
 }
 
+internal fun shouldFallbackAntNoResponseOnWrite(hadValidReading: Boolean, status: Int): Boolean =
+    !hadValidReading &&
+        (status == BluetoothGatt.GATT_WRITE_NOT_PERMITTED ||
+            status == BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED)
+
 internal data class BmsDevice(val device: BluetoothDevice, val label: String, val protocol: ReadOnlyBms,
     val sharedService: Boolean = false)
 internal data class BmsState(
@@ -213,6 +218,7 @@ internal class BmsBattery(
     private var hadOverlayReading = false
     private var lastValidAt = 0L
     private val antFallbackNoResponse = mutableSetOf<String>()
+    private var antTrialNoResponse = false
     private var jkVersion = 0
     private val timeout = Runnable { disconnect("连接或订阅超时") }
     private val scanLimit = Runnable { stopScan() }
@@ -239,10 +245,11 @@ internal class BmsBattery(
                 if (referenceAt > 0L && now - referenceAt >= limit) {
                     val address = connection.device.address
                     if (lastValidAt == 0L &&
+                        !antTrialNoResponse &&
                         target.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0 &&
                         address !in antFallbackNoResponse
                     ) {
-                        antFallbackNoResponse.add(address)
+                        antTrialNoResponse = true
                         subscribedAt = now
                         buffer = ByteArray(0)
                     } else {
@@ -256,7 +263,7 @@ internal class BmsBattery(
                 }
             }
             val type = if (kind == ReadOnlyBms.ANT &&
-                connection.device.address in antFallbackNoResponse &&
+                (antTrialNoResponse || connection.device.address in antFallbackNoResponse) &&
                 target.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0
             ) {
                 BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
@@ -484,6 +491,7 @@ internal class BmsBattery(
                     main.removeCallbacks(timeout)
                     subscribedAt = SystemClock.elapsedRealtime()
                     lastValidAt = 0L
+                    antTrialNoResponse = false
                     mutable.value = mutable.value.copy(status = "等待读数")
                     poll.run()
                 }
@@ -494,6 +502,7 @@ internal class BmsBattery(
                 if (link !== gatt || characteristic !== write || status == BluetoothGatt.GATT_SUCCESS) return@post
                 if (protocol == ReadOnlyBms.ANT &&
                     characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0 &&
+                    shouldFallbackAntNoResponseOnWrite(lastValidAt > 0L, status) &&
                     antFallbackNoResponse.add(link.device.address)
                 ) {
                     buffer = ByteArray(0)
@@ -565,6 +574,10 @@ internal class BmsBattery(
     private fun publish(reading: BmsReading) {
         val now = SystemClock.elapsedRealtime()
         main.removeCallbacks(staleExpiry)
+        if (protocol == ReadOnlyBms.ANT && antTrialNoResponse) {
+            gatt?.device?.address?.let(antFallbackNoResponse::add)
+            antTrialNoResponse = false
+        }
         lastReading = now
         lastValidAt = now
         lastReadingValue = reading
@@ -598,6 +611,7 @@ internal class BmsBattery(
         buffer = ByteArray(0)
         subscribedAt = 0L
         lastValidAt = 0L
+        antTrialNoResponse = false
         if (!keepSample) {
             lastReading = 0
             lastReadingValue = null

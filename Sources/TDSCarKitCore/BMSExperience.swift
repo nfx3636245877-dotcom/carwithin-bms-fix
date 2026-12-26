@@ -151,6 +151,32 @@ public enum BMSSelectionPolicy {
     }
 }
 
+/// Only downgrade ANT BMS from `.withResponse` to `.withoutResponse` when the board
+/// genuinely rejects ATT writes before any valid reading has ever arrived.
+/// Link drops / disconnects (CBErrorDomain) or mid-session timeouts must never poison
+/// subsequent rides onto unacknowledged writes.
+public enum BMSWriteFallbackPolicy {
+    /// Bluetooth Core Spec ATT error codes indicating the peripheral rejected write-with-response.
+    private static let rejectionATTCodes: Set<Int> = [
+        0x03, // writeNotPermitted
+        0x05, // insufficientAuthentication
+        0x06, // requestNotSupported
+        0x08, // insufficientAuthorization
+        0x0A, // attributeNotFound
+        0x0E, // unlikelyError
+        0x0F, // insufficientEncryption
+    ]
+
+    public static func shouldFallbackANTWithoutResponse(
+        hadValidReading: Bool,
+        isATTError: Bool,
+        errorCode: Int
+    ) -> Bool {
+        guard !hadValidReading, isATTError else { return false }
+        return rejectionATTCodes.contains(errorCode)
+    }
+}
+
 /// A peripheral keeps the row where it was first seen until the next scan.
 struct BMSScanResults {
     struct Device: Equatable {

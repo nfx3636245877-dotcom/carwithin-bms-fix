@@ -212,4 +212,22 @@ final class ANTBMSProtocolTests: XCTestCase {
         XCTAssertEqual(session.append(recorded, now: 6.5).count, 1)
         XCTAssertEqual(session.nextRequest(now: 7.5), ANTBMSProtocol.realtimeRequest)
     }
+
+    func testANTWriteFallbackOnlyTriggersOnInitialATTRejectionNotDisconnects() {
+        // Initial ATT write rejection (writeNotPermitted=0x03, requestNotSupported=0x06) should fall back.
+        XCTAssertTrue(BMSWriteFallbackPolicy.shouldFallbackANTWithoutResponse(
+            hadValidReading: false, isATTError: true, errorCode: 0x03))
+        XCTAssertTrue(BMSWriteFallbackPolicy.shouldFallbackANTWithoutResponse(
+            hadValidReading: false, isATTError: true, errorCode: 0x06))
+        // Non-ATT transport errors (e.g. CBErrorDomain peripheralDisconnected=7 / connectionTimeout=6) must NEVER poison fallback.
+        XCTAssertFalse(BMSWriteFallbackPolicy.shouldFallbackANTWithoutResponse(
+            hadValidReading: false, isATTError: false, errorCode: 6))
+        XCTAssertFalse(BMSWriteFallbackPolicy.shouldFallbackANTWithoutResponse(
+            hadValidReading: false, isATTError: false, errorCode: 7))
+        // Once withResponse already delivered valid telemetry, never permanently downgrade.
+        XCTAssertFalse(BMSWriteFallbackPolicy.shouldFallbackANTWithoutResponse(
+            hadValidReading: true, isATTError: true, errorCode: 0x03))
+        XCTAssertFalse(BMSWriteFallbackPolicy.shouldFallbackANTWithoutResponse(
+            hadValidReading: true, isATTError: true, errorCode: 0x06))
+    }
 }

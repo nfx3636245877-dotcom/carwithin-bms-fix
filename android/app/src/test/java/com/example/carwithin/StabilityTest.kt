@@ -168,4 +168,31 @@ class StabilityTest {
         }
         assertEquals(2, calls)
     }
+
+    @Test fun antWriteFallbackRejectsLinkDropsAndMidSessionErrors() {
+        assertTrue(shouldFallbackAntNoResponseOnWrite(false, android.bluetooth.BluetoothGatt.GATT_WRITE_NOT_PERMITTED))
+        assertTrue(shouldFallbackAntNoResponseOnWrite(false, android.bluetooth.BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED))
+        // Link drop / GATT_ERROR (133) / timeout (8) / peer terminate (19) must never permanently downgrade.
+        for (status in listOf(133, 8, 19, 22, android.bluetooth.BluetoothGatt.GATT_FAILURE)) {
+            assertFalse(shouldFallbackAntNoResponseOnWrite(false, status))
+        }
+        // Once valid telemetry has arrived on WRITE_TYPE_DEFAULT, never fall back.
+        assertFalse(shouldFallbackAntNoResponseOnWrite(true, android.bluetooth.BluetoothGatt.GATT_WRITE_NOT_PERMITTED))
+        assertFalse(shouldFallbackAntNoResponseOnWrite(true, android.bluetooth.BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED))
+    }
+
+    @Test fun sameVerifiedHotspotMatchesAcrossRefreshedRouteButRejectsSpoofedOrMaskedAp() {
+        val local1 = java.net.InetAddress.getByName("192.168.0.2") as java.net.Inet4Address
+        val local2 = java.net.InetAddress.getByName("192.168.0.5") as java.net.Inet4Address
+        val remote = java.net.InetAddress.getByName("192.168.0.1") as java.net.Inet4Address
+        val peer = Target("NWF150-3a1cd1", "12:34:56:78:90:ab")
+        val morning = Hotspot(P2pController.Route(peer, "wlan0", local1, remote, null), "NWF150-3a1cd1", "12:34:56:78:90:ab", "192.168.0.1")
+        val afternoon = Hotspot(P2pController.Route(peer, "wlan0", local2, remote, null), "NWF150-3a1cd1", "12:34:56:78:90:ab", "192.168.0.1")
+        val differentBssid = Hotspot(P2pController.Route(Target("NWF150-3a1cd1", "12:34:56:78:90:ac"), "wlan0", local2, remote, null), "NWF150-3a1cd1", "12:34:56:78:90:ac", "192.168.0.1")
+        val masked = Hotspot(P2pController.Route(null, "wlan0", local1, remote, null), "NWF150-3a1cd1", "02:00:00:00:00:00", "192.168.0.1")
+        assertTrue(sameVerifiedHotspot(morning, afternoon))
+        assertFalse(sameVerifiedHotspot(morning, differentBssid))
+        assertFalse(sameVerifiedHotspot(masked, masked))
+        assertFalse(sameVerifiedHotspot(morning, null))
+    }
 }

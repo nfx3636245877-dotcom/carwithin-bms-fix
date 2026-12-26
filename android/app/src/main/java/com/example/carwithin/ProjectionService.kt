@@ -505,6 +505,20 @@ class ProjectionService : Service() {
     internal suspend fun instrumentReady(canInspect: Boolean): Boolean {
         val model = state.value.model
         if (!automatic(model) || source != null || output != null || state.value.connecting) return false
+        if (apRoute && !bypassApRoute && route != null) {
+            val liveAp = selectedHotspot(model)
+            if (liveAp == null || !sameVerifiedHotspot(selectedAp, liveAp)) {
+                apRoute = false
+                selectedAp = null
+                route = null
+                autoBlocked = false
+                intentionallyDisconnected = false
+                mutableState.update { it.copy(connected = false, connection = "仪表未连接") }
+            } else if (liveAp != selectedAp) {
+                selectedAp = liveAp
+                route = liveAp.route
+            }
+        }
         val current = route
         if (current == null) {
             if (autoBlocked) return false
@@ -1223,17 +1237,33 @@ class ProjectionService : Service() {
     }
 
     internal fun startOutput(testPattern: Boolean) {
-        val target = route ?: return
+        val initialTarget = route ?: return
+        var activeTarget = initialTarget
         if (apRoute && state.value.model == InstrumentModel.ZONGSHEN_RC401) {
-            if (Rc401Hotspot.route(this, target.remote().hostAddress.orEmpty()) != target) {
+            if (Rc401Hotspot.route(this, initialTarget.remote().hostAddress.orEmpty()) != initialTarget) {
                 disconnect()
                 return
             }
-        } else if (apRoute && !bypassApRoute && (selectedAp == null || selectedAp != selectedHotspot(state.value.model))) {
-            disconnect()
-            mutableState.update { it.copy(connection = "热点已变化，请重新确认仪表网络") }
-            return
+        } else if (apRoute && !bypassApRoute) {
+            val liveAp = selectedHotspot(state.value.model)
+            if (selectedAp == null || liveAp == null) {
+                disconnect()
+                mutableState.update { it.copy(connection = "热点已变化，请重新确认仪表网络") }
+                return
+            } else if (selectedAp != liveAp) {
+                if (sameVerifiedHotspot(selectedAp, liveAp)) {
+                    selectedAp = liveAp
+                    route = liveAp.route
+                    activeTarget = liveAp.route
+                    record("仪表热点网络已重新附着，刷新路由后继续投屏 · " + liveAp.label)
+                } else {
+                    disconnect()
+                    mutableState.update { it.copy(connection = "热点已变化，请重新确认仪表网络") }
+                    return
+                }
+            }
         }
+        val target = activeTarget
         if (needsVehicleNavigation && (!vehicleNavigationReady || target.target() != pairedVehicleTarget())) {
             if (vehicleNavigationReady) mutableState.update { it.copy(output = "请先在车辆配对中关联当前仪表") }
             return

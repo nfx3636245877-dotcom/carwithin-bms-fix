@@ -198,7 +198,6 @@ final class ZeehoOutput {
                     do {
                         let size = try currentConnection.start()
                         guard active else { break }
-                        attempt = 1
                         onConnectionChanged(true)
                         report("仪表已连接 · \(size)，等待 CarPlay 画面…")
                         if isRelaying, sourceSize != size {
@@ -258,11 +257,12 @@ final class ZeehoOutput {
                         if active {
                             onLog("极核连接中断（\(error.localizedDescription)），2 秒后自动重连…")
                             report("极核正在自动重连…")
-                            if (error as? TailingError)?.isTransportInterruption == true {
-                                onConnectionChanged(false)
-                            }
+                            // Notify on every retryable failure (not only transport errors) so the
+                            // 3-minute expiry guard always tears down unreachable sessions cleanly.
+                            onConnectionChanged(false)
                         }
                     }
+                    if active && sentPicture { attempt = 1 }
                     currentConnection.close()
                     if !active { break }
                     let delayTicks = min(10 + max(0, attempt - 2) * 5, 25)
